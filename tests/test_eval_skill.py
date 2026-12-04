@@ -1,0 +1,119 @@
+"""Hygiene tests for skills/eval/SKILL.md and its budgets, and one offline end-to-end run of prep, mark and score."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+SKILL_DIR = REPOSITORY / "skills" / "eval"
+SCRIPT = SKILL_DIR / "scripts" / "vafer_eval.py"
+WORKFLOW = SKILL_DIR / "workflows" / "eval.js"
+EXAMPLE = SKILL_DIR / "examples" / "judge-ties"
+ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
+EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
+MAX_SKILL_WORDS = 500
+MAX_DESCRIPTION_CHARS = 450
+MAX_SCRIPT_LINES = 380
+MAX_WORKFLOW_LINES = 200
+STDLIB = set(sys.stdlib_module_names) | {"__future__"}
+
+
+def split_skill() -> tuple[str, str]:
+    _, frontmatter, body = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)
+    return frontmatter, body
+
+
+def run_cmd(*argv) -> tuple[int, dict]:
+    proc = subprocess.run([sys.executable, *map(str, argv)], capture_output=True)
+    return proc.returncode, json.loads(proc.stdout.decode("utf-8"))
+
+
+class SkillHygieneTest(unittest.TestCase):
+    def test_frontmatter(self):
+        frontmatter = split_skill()[0]
+        fields = {m[1]: m[2].strip() for m in re.finditer(r"^([A-Za-z][\w-]*):(.*)$", frontmatter, re.M)}
+        self.assertLessEqual(set(fields), ALLOWED_FRONTMATTER)
+        self.assertEqual(fields["name"], "eval")
+        self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
+        self.assertIn("/vafer:eval", fields["description"])
+        for part in ("suite: vafer", "module: eval", "version: 0.1.0"):
+            self.assertIn(part, frontmatter)
+
+    def test_body_is_short_and_plain(self):
+        body = split_skill()[1]
+        self.assertLessEqual(len(body.split()), MAX_SKILL_WORDS)
+        for path in (SKILL_DIR / "SKILL.md", WORKFLOW):  # as in test_build; the script's REQUIRED is a constant name
+            self.assertEqual(EMPHATIC.findall(path.read_text(encoding="utf-8")), [], path.name)
+
+    def test_skill_names_real_files_and_commands(self):
+        body = split_skill()[1]
+        named = re.findall(r"\b((?:scripts|workflows|examples)/[\w./-]*[\w-])", body)
+        self.assertTrue(named)
+        for rel in named:
+            self.assertTrue((SKILL_DIR / rel).exists(), rel)
+        for part in ("workflows/eval.js", "scripts/vafer_eval.py", "examples/judge-ties", " prep ", " score ",
+                     "mark.py", "est_minutes", "TOO FEW", "NOTHING TO FIX", "ADOPT", "KEEP OLD"):
+            self.assertIn(part, body)
+
+    def test_script_budget_and_stdlib_only(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertLessEqual(len(source.splitlines()), MAX_SCRIPT_LINES)
+        tree = ast.parse(source)
+        mods = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+        self.assertLessEqual(mods, STDLIB)
+
+    def test_workflow_budget(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        self.assertLessEqual(len(source.splitlines()), MAX_WORKFLOW_LINES)
+        for banned in ("Date.now", "Math.random"):
+            self.assertNotIn(banned, source)
+
+
+class EndToEndTest(unittest.TestCase):
+    """prep on the example, every cell filled by hand through mark.py, then score: the new arm spreads its numbers."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="vafer-bench-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_prep_mark_score_gives_adopt(self):
+        run = self.tmp / "run"
+        code, out = run_cmd(SCRIPT, "prep", EXAMPLE / "spec.json", run)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["cells"], 15)
+        self.assertEqual(len(out["args"]["cells"]), 15)
+        arms = {cid: c["arm"] for cid, c in json.loads((run / "cells.json").read_text(encoding="utf-8"))["cells"].items()}
+        self.assertEqual(sorted(set(arms.values())), ["control", "new", "old"])
+        for cid, arm in sorted(arms.items()):
+            cell = run / "cells" / cid
+            code, mark = run_cmd(run / "mark.py", cid, "start")
+            self.assertEqual(code, 0, mark)
+            self.assertTrue((cell / "TASK.md").is_file())
+            numbers = [1, 2, 3, 4, 5] if arm == "new" else [3, 4]  # wide for new, narrow for old and the control
+            scores = [{"id": i, "score": numbers[i % len(numbers)]} for i in range(1, 13)]
+            (cell / "scores.json").write_text(json.dumps({"scores": scores, "top": list(range(1, 9))}), encoding="utf-8")
+            code, mark = run_cmd(run / "mark.py", cid, "end")
+            self.assertEqual(code, 0, mark)
+            self.assertIn("end", mark)
+        code, out = run_cmd(SCRIPT, "score", run)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["verdict"], "ADOPT", out)
+        self.assertEqual((out["valid"], out["cells"]), (15, 15))
+        self.assertTrue(out["line"].startswith("vafer:eval ADOPT"), out["line"])
+        self.assertIn("control fails", out["line"])
+        scores = json.loads((run / "scores.json").read_text(encoding="utf-8"))
+        self.assertTrue(all(c["valid"] for c in scores["cells"].values()))
+        self.assertTrue((run / "eval.md").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
