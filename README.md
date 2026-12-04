@@ -16,6 +16,7 @@ Claude Code · Codex
 | [**vafer:deep-research**](skills/deep-research/SKILL.md) | `/vafer:deep-research <question>` | The same method as one workflow of 18 agents. A long report with 2.8 to 4.5 times the verified facts of built-in deep research. |
 | [**vafer:brainstorm**](skills/brainstorm/SKILL.md) | `/vafer:brainstorm <topic>` | 12 agents brainstorm. About 60 raw ideas become ranked concept cards in four minutes. |
 | [**vafer:build**](skills/build/SKILL.md) | `/vafer:build <plan>` | A written plan built in parallel waves on its own branch. A script commits each task only when its test command passes. |
+| [**vafer:eval**](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | The old brief, the new one and a control run several times each on frozen inputs. A script scores the outputs and prints a verdict. |
 
 ```text
 > /vafer:deep-research AB Yapay Zekâ Yasası (AI Act): yükümlülükler, yürürlük takvimi, cezalar …
@@ -37,7 +38,7 @@ VAFER is a Claude Code plugin. In Claude Code, add this repository as a marketpl
 /plugin install vafer@deuz-ai
 ```
 
-A local clone works too: `/plugin marketplace add <path to the clone>`. The four skills then show up as `vafer:research`, `vafer:deep-research`, `vafer:brainstorm` and `vafer:build`.
+A local clone works too: `/plugin marketplace add <path to the clone>`. The five skills then show up as `vafer:research`, `vafer:deep-research`, `vafer:brainstorm`, `vafer:build` and `vafer:eval`.
 
 | Skill | Host | Needs |
 |---|---|---|
@@ -45,6 +46,7 @@ A local clone works too: `/plugin marketplace add <path to the clone>`. The four
 | vafer:deep-research | Claude Code | The Workflow tool, web search and Python 3. It uses the scripts of vafer:research, which comes in the same plugin. |
 | vafer:brainstorm | Claude Code | The Workflow tool. |
 | vafer:build | Claude Code | The Workflow tool, git, Python 3, and a git repository with a clean working tree. |
+| vafer:eval | Claude Code | The Workflow tool and Python 3. |
 
 On Codex, copy `skills/research` into `.agents/skills/`, call it with `$research`, and start Codex with `--search` for live results. On Claude Code, a `deny` rule for WebSearch or WebFetch in `settings.json` blocks all research.
 
@@ -55,6 +57,7 @@ vafer:research        plan → researchers → settle conflicts → gap wave →
 vafer:deep-research   plan → 8 researchers at once, each with an editor → script builds the report and evidence → writer → check
 vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator groups → 3 judges → script ranks → concept cards
 vafer:build           lint the plan → implementers per wave → script runs each test and commits → fixer → reviewer
+vafer:eval            prep the cells → one agent per cell, all at once → script scores → verdict
 ```
 
 Each editor's rewrite is kept only if `vafer_check.py diff` finds no lost number, quote or citation.
@@ -68,6 +71,8 @@ The two research skills rest on three ideas:
 The brainstorm skill keeps apart three steps that spoil each other when they are mixed: having ideas, building on them, and judging them.
 
 The build skill lets no agent decide that a task is done: the script, its ledger and git do, and a cut-off run resumes from the ledger.
+
+The eval skill lets no model grade the outputs: the script counts what each cell wrote, and an exact permutation test decides whether the new brief beats the old one.
 
 ## Results
 
@@ -97,6 +102,8 @@ These results were measured on the earlier versions: vafer-research 0.0.4, vafer
 
 The samples are small: one run per arm, and the judges are models. In the deep-research comparison no checked fact was wrong in either arm; the one unsupported fact could not be verified either way. The full records are [vafer-research 0.0.4](docs/history/v0.0.4-results.md) and [vafer-deep-research 0.1.0](docs/history/vafer-deep-research-evaluation.md).
 
+**vafer:eval** has not been measured in a live run yet.
+
 ## More
 
 <details>
@@ -117,8 +124,9 @@ The samples are small: one run per arm, and the judges are models. In the deep-r
 | | standard | 5 ideators and 2 builders | 12 | about 4 min |
 | | deep | 8 ideators and 4 builders | 17 | about 8 min |
 | vafer:build | any plan | One implementer per task, one gate per wave, a starter and a reviewer | tasks + waves + 2 | about 5 min per wave, plus 5 |
+| vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 4 min at low effort, 8 at medium, 15 at high |
 
-The times are estimates for the current versions. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
+The times are estimates for the current versions; the vafer:eval numbers have not been measured yet. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
 - A build run that is cut off resumes the same way, or from its ledger when the run id is lost.
@@ -159,6 +167,13 @@ The times are estimates for the current versions. On the earlier versions, vafer
 | `package <run>` | Writes the branch diff and runs the suite. |
 | `status <run>` | Rebuilds the counts from the ledger and git, drops review findings outside the diff and prints one line. |
 
+`skills/eval/scripts/vafer_eval.py`
+
+| Command | What it does |
+|---|---|
+| `prep <spec> <run>` | Checks the spec, copies the frozen fixture into one folder per cell, assigns the arms by a seeded shuffle and writes each cell's `TASK.md`, `cells.json` and the `mark.py` helper. |
+| `score <run>` | Computes each metric per valid cell, runs an exact permutation test between old and new, checks that the fixture is unchanged and writes `scores.json` and `eval.md` with the verdict: ADOPT, KEEP OLD, NOTHING TO FIX or TOO FEW. |
+
 The scripts need only Python's standard library. pypdf is used for PDFs when it is installed.
 
 </details>
@@ -175,17 +190,18 @@ skills/
   deep-research/         SKILL.md · workflows/deep-research.js
   brainstorm/            SKILL.md · workflows/brainstorm.js
   build/                 SKILL.md · references/plan-format.md · workflows/build.js · scripts/vafer_build.py
+  eval/                  SKILL.md · examples/judge-ties/ · workflows/eval.js · scripts/vafer_eval.py
 tests/                   python -m unittest discover -s tests
 docs/research/           the research behind the design
 docs/history/            evaluation records
 ```
 
-The tests run offline. The three workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
+The tests run offline. The four workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
 
 </details>
 
 <br>
 
 <div align="center">
-<sub>vafer 0.2.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0</sub>
+<sub>vafer 0.3.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0 · eval 0.1.0</sub>
 </div>
