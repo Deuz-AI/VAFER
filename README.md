@@ -102,7 +102,7 @@ These results were measured on the earlier versions: vafer-research 0.0.4, vafer
 
 The samples are small: one run per arm, and the judges are models. In the deep-research comparison no checked fact was wrong in either arm; the one unsupported fact could not be verified either way. The full records are [vafer-research 0.0.4](docs/history/v0.0.4-results.md) and [vafer-deep-research 0.1.0](docs/history/vafer-deep-research-evaluation.md).
 
-**vafer:eval** 0.2.0, two live runs: on judge-ties 15 of 15 cells were valid and the new brief cut the tie share from 0.352 to 0.283 (p 0.012), yet the control gate printed NOTHING TO FIX, a rule fixed in 0.3; 881k tokens in 23 seconds. On editor-readability 10 of 10 cells were valid and the judges preferred the editor 5–0, but 4 of 5 edits detached a citation, so the facts guard broke and the verdict was KEEP OLD; 1,233k tokens in 53 seconds.
+**vafer:eval**, live runs on 2026-12-04 and 2026-12-05: on judge-ties 15 of 15 cells were valid and the new judge brief lowered the share of the most common score from 0.352 to 0.283 (p 0.012), with 881k tokens in 23 seconds; version 0.2 printed NOTHING TO FIX for this run because its control gate was too coarse, and the 0.3 rule gives ADOPT on the same cells. On editor-readability, without the editor's own diff step, 4 of 5 edits detached a citation from its sentence and the verdict was KEEP OLD. With the diff step and 8 reps, all 8 edits kept every fact and blind judges preferred the edited section in 8 of 8 pairs, in both orders, with no inconsistent pair (p 0.004): verdict ADOPT, 16 of 16 cells valid, 1,943k tokens in 68 seconds against prep's estimate of 1,980k.
 
 ## More
 
@@ -125,7 +125,7 @@ The samples are small: one run per arm, and the judges are models. In the deep-r
 | | deep | 8 ideators and 4 builders | 17 | about 8 min |
 | vafer:build | any plan | One implementer per task, one gate per wave, a starter and a reviewer | tasks + waves + 2 | about 5 min per wave, plus 5 |
 | vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 1 min at low effort (measured), 2 at medium and 4 at high (guesses) |
-| | 2 arms × 5 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 21 | about 3 min at low effort with medium judges (measured: 53 s) |
+| | 2 arms × 8 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 33 | about 3 min at low effort with medium judges (measured: 68 s) |
 
 The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 

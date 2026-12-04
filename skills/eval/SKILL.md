@@ -17,11 +17,11 @@ One workflow run gives every cell (one arm's brief on a copy of the fixture) its
 1. Without the `Workflow` tool, say so in one line and stop.
 2. Write a spec after `examples/judge-ties/spec.json` (script metrics) or `examples/editor-readability/spec.json` (a judge metric and a facts guard): `fixture`, `task` (with `{RUN}`), 2 to 4 `arms` with `brief`, `effort`, `model` (no `brief` makes the control), `reps` 3 to 8, `outputs`, `metrics` (kinds `words`, `count`, `repeats`, `json`, `exists`, `minutes`, `cmd`, `judge`; role `target` or `guard`), `compare: [old, new]`. The script's docstring lists every field. In briefs and the task, prep replaces `{RUN}` (the cell folder), `{PYTHON}` (the interpreter) and `{SPEC}` (the spec's folder).
 3. Prep a new folder `<project>/.vafer/bench/<YYYY-MM-DD>-<ascii-slug>/`: `python "<this skill's folder>/scripts/vafer_eval.py" prep "<spec>" "<run>"`. Fix every `errors` entry and prep again; pass on `warnings`. Show no agent `cells.json` or `judges.json`.
-4. Tell the user: cells, judge folders, `est_agents` agents, the efforts, about `est_minutes` minutes and `est_tokens` tokens, for example `16 hücre + 16 jüri · 33 ajan · low/medium · ~3 dk · ~2 M token`.
+4. Tell the user in one line: cells, judge folders, `est_agents` agents, the efforts, about `est_minutes` minutes and `est_tokens` tokens, for example `16 hücre + 16 jüri · 33 ajan · low/medium · ~3 dk · ~2 M token`. Both figures are rough.
 
 ## The judge metric
 
-Use `{name, kind: "judge", role, file, question, effort}` when no count answers "does it read better?"; it gives no absolute score. The ` pairs ` step pairs the valid cells of old and new by rep and gives each pair two judge folders, one per order, texts as `A.md` and `B.md`. A pair is a win only when both orders prefer the same arm; when they disagree the pair is `inconsistent`. A sign test over the wins gives p; use 8 reps for a judge metric. A flag `judges favoured the second text in 8 of 10 verdicts` means position bias.
+Use `{name, kind: "judge", role, file, question, effort}` when no count answers "does it read better?"; it gives no absolute score. The ` pairs ` step pairs the valid cells of old and new by rep and gives each pair two judge folders, one per order, texts as `A.md` and `B.md`. A pair is a win only when both orders prefer the same arm; when they disagree the pair is `inconsistent`. A sign test over the wins gives p; use 8 reps. A flag `judges favoured the second text in 8 of 10 verdicts` means position bias.
 
 ## Launch
 
@@ -41,7 +41,7 @@ All cells run in one parallel wave. Each agent runs `mark.py <cell> start`, whic
 Run the result's `score` command: `python "<script>" score "<run>"`. A cell is valid with an end mark and every output. The verdict:
 
 - `TOO FEW`: old or new has fewer than 3 valid cells, or, with no guard broken, new won most pairs of a judge target and lost none, short of p ≤ 0.05.
-- `NOTHING TO FIX`: the control meets every target's `pass` in at least 80% of its cells (judge metrics aside) and new beats the control on no script target at p ≤ 0.05.
+- `NOTHING TO FIX`: the control meets every target's `pass` in at least 80% of its cells and new beats the control on no script target at p ≤ 0.05.
 - `ADOPT`: a target is better in new with p ≤ 0.05, no target is worse, no guard broken.
 - `KEEP OLD`: everything else.
 
