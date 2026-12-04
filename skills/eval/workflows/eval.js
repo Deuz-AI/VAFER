@@ -1,10 +1,12 @@
 export const meta = {
   name: 'vafer-eval',
-  description: 'Run every prepared cell of a bench folder once, in one parallel wave, and retry a failed cell once',
+  description: 'Run every prepared cell of a bench folder in one parallel wave, retry a failed cell once, then, when the spec has a judge metric, make the judge folders and run every judge the same way',
   whenToUse: 'Started by the vafer:eval skill, which passes the args object that vafer_eval.py prep printed.',
   phases: [
     { title: 'Run', detail: 'one agent per cell, all in parallel, each at its own effort and model' },
     { title: 'Retry', detail: 'one more agent for each cell that failed or wrote nothing' },
+    { title: 'Pairs', detail: 'when judge is true: one agent at low effort runs the pairs command' },
+    { title: 'Judge', detail: 'one agent per judge folder, all in parallel, and one retry for each that failed' },
   ],
 }
 
@@ -38,21 +40,37 @@ const REPORT = {
 
 const mark = (id, what) => `${py} "${run}/mark.py" ${id} ${what}`
 const prompt = (id) => {
-  const cell = `${run}/cells/${id}`
-  return `You carry out one task in the folder ${cell}.
+  const dir = `${run}/${id.startsWith('j') ? 'judges' : 'cells'}/${id}`
+  return `You carry out one task in the folder ${dir}.
 1. Run this command first: ${mark(id, 'start')}
-   It prints one JSON line and prepares the folder.
-2. Read ${cell}/TASK.md and do exactly what it says.
-3. Work only inside ${cell}: read and write files there and nowhere else. Do not open the other folders next to it.
-${web ? '4. You may use web tools when the task needs them.' : '4. Do not use web tools (web search, web fetch, a browser); everything you need is in the folder.'}
-5. When the files are written, run: ${mark(id, 'end')}
-Then reply through the structured output: written true when every file TASK.md asks for exists, the files you wrote, and a one-sentence note when something stopped you.`
+   It prints one JSON line and then the task; do what it prints.
+2. Work only inside ${dir}: read and write files there and nowhere else. Do not open the other folders next to it.
+${web ? '3. You may use web tools when the task needs them.' : '3. Do not use web tools (web search, web fetch, a browser); everything you need is in the folder.'}
+4. When the files are written, run: ${mark(id, 'end')}
+Then reply through the structured output: written true when every file the task asks for exists, the files you wrote, and a one-sentence note when something stopped you.`
 }
 
+const PAIRS = {
+  type: 'object',
+  required: ['ok'],
+  properties: {
+    ok: { type: 'boolean', description: 'the ok field of the JSON line the command printed' },
+    judges: {
+      type: 'array',
+      description: 'the judges list of that JSON line, unchanged',
+      items: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, effort: { type: 'string' }, model: { type: ['string', 'null'] } } },
+    },
+    pairs: { type: 'integer', description: 'the pairs field of that JSON line' },
+    error: { type: 'string', description: 'the error field, or the error text when the command failed' },
+  },
+}
+const pairsPrompt = `Run this one command and do nothing else: ${py} "${script}" pairs "${run}"
+It prints one JSON object. Reply through the structured output with its fields copied unchanged: ok, judges, pairs and error when present. If the command fails or prints no JSON, reply ok false and put what it printed in error.`
+
 let agents = 0
-const go = async (cell, label) => {
+const go = async (cell, label, ph) => {
   agents += 1
-  const opts = { label, phase: label.startsWith('re') ? 'Retry' : 'Run', schema: REPORT, effort: EFFORTS.includes(cell.effort) ? cell.effort : 'medium' }
+  const opts = { label, phase: ph, schema: REPORT, effort: EFFORTS.includes(cell.effort) ? cell.effort : 'medium' }
   if (cell.model) opts.model = cell.model
   try {
     return await agent(prompt(cell.id), opts)
@@ -63,19 +81,47 @@ const go = async (cell, label) => {
 }
 const good = (r) => Boolean(r && r.written)
 
-phase('Run')
-log(`${A.cells.length} cells in one wave${web ? ', web tools allowed' : ''}`)
-const first = await parallel(A.cells.map((c) => () => go(c, 'run:' + c.id)))
-const again = A.cells.filter((c, i) => !good(first[i]))
-const lost = []
-if (again.length) {
-  phase('Retry')
-  log(`retrying once: ${again.map((c) => c.id).join(', ')}`)
-  const second = await parallel(again.map((c) => () => go(c, 'rerun:' + c.id)))
-  again.forEach((c, i) => {
-    if (!good(second[i])) lost.push(c.id)
-  })
-  if (lost.length) log(`lost after a retry: ${lost.join(', ')}`)
+const wave = async (list, tag, ph, retryPh) => {
+  const first = await parallel(list.map((c) => () => go(c, tag + ':' + c.id, ph)))
+  const again = list.filter((c, i) => !good(first[i]))
+  const lost = []
+  if (again.length) {
+    phase(retryPh)
+    log(`retrying once: ${again.map((c) => c.id).join(', ')}`)
+    const second = await parallel(again.map((c) => () => go(c, 're' + tag + ':' + c.id, retryPh)))
+    again.forEach((c, i) => {
+      if (!good(second[i])) lost.push(c.id)
+    })
+    if (lost.length) log(`lost after a retry: ${lost.join(', ')}`)
+  }
+  return lost
 }
 
-return { ok: true, run, cells: A.cells.length, lost, agents, score: SCORE }
+phase('Run')
+log(`${A.cells.length} cells in one wave${web ? ', web tools allowed' : ''}`)
+const lost = await wave(A.cells, 'run', 'Run', 'Retry')
+const base = { run, cells: A.cells.length, lost }
+if (A.judge !== true) return { ok: true, ...base, agents, score: SCORE }
+
+phase('Pairs')
+agents += 1
+let made = null
+try {
+  made = await agent(pairsPrompt, { label: 'pairs', phase: 'Pairs', schema: PAIRS, effort: 'low' })
+} catch (e) {
+  log(`pairs failed: ${String((e && e.message) || e).slice(0, 160)}`)
+}
+const fail = (error) => ({ ok: false, error, ...base, agents, score: SCORE })
+if (!made || made.ok !== true) return fail('the pairs step failed: ' + String((made && made.error) || 'no reply').slice(0, 300))
+const judges = Array.isArray(made.judges) ? made.judges : []
+const badJudge = judges.find((j) => !j || typeof j !== 'object' || !/^j\d{2}$/.test(String(j.id || '')))
+if (badJudge !== undefined) return fail('the pairs step gave a judge without an id like j01: ' + JSON.stringify(badJudge))
+
+let lostJudges = []
+if (judges.length) {
+  phase('Judge')
+  log(`${judges.length} judges in one wave`)
+  lostJudges = await wave(judges, 'judge', 'Judge', 'Judge')
+} else log('the pairs step made no judge folder')
+
+return { ok: true, ...base, judges: judges.length, lost_judges: lostJudges, agents, score: SCORE }
