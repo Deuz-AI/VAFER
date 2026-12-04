@@ -1,0 +1,22 @@
+{
+ "name": "judge ties",
+ "about": "Does telling the judge to spread its numbers give fewer ties than the live judge brief? old.md is judgeBrief from skills/brainstorm/workflows/brainstorm.js for the novelty criterion, copied by hand; new.md adds one instruction that spreads the scores.",
+ "fixture": "fixture",
+ "task": "Read {RUN}/ideas.md. Give every idea a whole number from 1 to 5 for novelty and write {RUN}/scores.json in UTF-8 as {\"scores\": [{\"id\": <idea number>, \"score\": <1 to 5>, \"why\": \"<optional, at most 12 words>\"}], \"top\": [<ids of the 8 best ideas, best first>]}, one entry per idea. Work only inside {RUN}.",
+ "arms": [
+  {"name": "control", "effort": "low"},
+  {"name": "old", "brief": "briefs/old.md", "effort": "low",
+   "source": {"file": "skills/brainstorm/workflows/brainstorm.js", "function": "judgeBrief", "criterion": "novelty"}},
+  {"name": "new", "brief": "briefs/new.md", "effort": "low"}
+ ],
+ "reps": 5,
+ "outputs": ["scores.json"],
+ "metrics": [
+  {"name": "distinct", "kind": "json", "file": "scores.json", "path": "scores.*.score", "agg": "distinct",
+   "role": "target", "better": "higher", "pass": 4},
+  {"name": "scored", "kind": "json", "file": "scores.json", "path": "scores.*.id", "agg": "distinct",
+   "role": "guard", "better": "higher", "tolerance": 0}
+ ],
+ "compare": ["old", "new"],
+ "web": false
+}
