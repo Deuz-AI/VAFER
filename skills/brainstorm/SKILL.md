@@ -1,11 +1,11 @@
 ---
-name: vafer-brainstorm
-description: Multi-agent brainstorming run as one Claude Code workflow. Ideators work alone from different angles, builders combine their ideas, three judges score every idea, and the best become short concept cards. Use when the user asks to brainstorm or wants ideas, options, names, features, angles or strategies on a topic (beyin fırtınası, fikir üret, fikir bul), or types /vafer-brainstorm. Not for questions of fact; use vafer-research for those.
+name: brainstorm
+description: Multi-agent brainstorming run as one Claude Code workflow. Ideators work alone from different angles, builders combine their ideas, three judges score every idea, and the best become short concept cards. Use when the user asks to brainstorm or wants ideas, options, names, features, angles or strategies on a topic (beyin fırtınası, fikir üret, fikir bul), or types /vafer:brainstorm. Not for questions of fact; use vafer:research for those.
 compatibility: Claude Code with the Workflow tool and a writable project folder. No web access is needed. Without the Workflow tool the skill falls back to subagents or to working alone.
 metadata:
   suite: vafer
   module: brainstorm
-  version: 0.1.0
+  version: 0.2.0
 ---
 
 # VAFER Brainstorm
@@ -64,4 +64,4 @@ When the result arrives, reply in the user's language with:
 - the top picks and the bold bets, each as its title and one line;
 - one status line built from `counts` and `agents`, for example `62 ham fikir → 44 fikir, 8 tema · 12 ajan · 4 dk`, and the path in `file`, which holds the full cards and every idea.
 
-End with one offer: a deeper look at one pick, another round that steers away from these ideas, or checking a pick against the facts with `vafer-research`. Nothing else runs after that. When `ok` is false, say what failed and show the ideas the result still carries.
+End with one offer: a deeper look at one pick, another round that steers away from these ideas, or checking a pick against the facts with `vafer:research`. Nothing else runs after that. When `ok` is false, say what failed and show the ideas the result still carries. A `warning` means the file's idea or theme count differs from the run's; pass it on.

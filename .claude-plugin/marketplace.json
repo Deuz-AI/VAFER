@@ -1,0 +1,15 @@
+{
+  "name": "deuz-ai",
+  "description": "Deuz-AI plugins for Claude Code: the VAFER research, brainstorm and build skills.",
+  "owner": {
+    "name": "Deuz-AI"
+  },
+  "plugins": [
+    {
+      "name": "vafer",
+      "source": "./",
+      "description": "Agent skills for cited web research checked by script, multi-agent brainstorming, and building a written plan in parallel waves.",
+      "version": "0.2.0"
+    }
+  ]
+}

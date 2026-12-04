@@ -1,10 +1,10 @@
 export const meta = {
   name: 'vafer-deep-research',
   description: 'Deep web research: plan sections, research them in parallel, fill gaps, build a source-checked report',
-  whenToUse: 'Started by the vafer-deep-research skill, which passes the question, date, run folder and script paths as args.',
+  whenToUse: 'Started by the vafer:deep-research skill, which passes the question, date, run folder and script paths as args.',
   phases: [
     { title: 'Plan', detail: 'split the question into sections and rows' },
-    { title: 'Research', detail: 'one researcher per section, in parallel' },
+    { title: 'Research', detail: 'one researcher per section, in parallel; an editor follows each' },
     { title: 'Gaps', detail: 'a critic names what is missing; gap researchers fill it' },
     { title: 'Write', detail: 'merge the drafts, write the answer, run the source check' },
   ],
@@ -15,6 +15,7 @@ const missing = ['question', 'date', 'run', 'check', 'assemble'].filter((k) => !
 if (missing.length) return { ok: false, error: 'missing args: ' + missing.join(', ') }
 
 // sections: researchers in the first wave; waves: gap waves (a critic, then up to `gaps` more researchers), each adds about 8 minutes.
+// Every researcher is followed by an editor (effort low), so a wave of n sections runs 2n agents.
 // Many small sections beat a few large ones: the wall time of a wave is the time of its slowest researcher.
 const DEPTHS = {
   standard: { sections: 8, waves: 0, gaps: 0, words: 450, receipts: 20, searches: 8, opens: '6–10' },
@@ -76,6 +77,7 @@ const RESEARCH = obj(['files_written', 'rows', 'conflicts', 'leads', 'searches',
   flags_left: int('lint flags you could not clear'),
 })
 const CRITIC = obj(['gaps'], { gaps: list(obj(['title', 'why', 'rows', 'queries'], { ...SECTION, why: str() })) })
+const EDIT = obj(['kept'], { kept: bool('true when the edited section passed DIFF; false when the original was copied back') })
 const WRITE = obj(['answer', 'check', 'words', 'sources', 'flags_open'], {
   answer: str('the 5-8 sentence answer exactly as written in front.md, without citation markers'),
   check: str('the summary line the last check printed'),
@@ -97,11 +99,11 @@ Report language: ${lang}.${scope}
 
 1. List the question's own atoms: named entities, places, periods, units, format cues.
 2. If the topic is recent, niche, local or unfamiliar, run up to 4 short web searches and read only the result titles and snippets, to see how good sources divide the topic. ${TOOLS} Do not research the answer.
-3. Split the topic into at most ${D.sections} sections that do not overlap and together cover what a thorough expert answer would cover: background, each main entity or period, the numbers, causes and effects, recent changes, disputes, and what is commonly reported wrong. Use fewer sections only when the question is narrow. Order them as a reader should meet them.
+3. Split the topic into at most ${D.sections} sections that do not overlap and together cover what a thorough expert answer would cover: background, each main entity or period, the numbers, causes and effects, recent changes. Do not plan a section of disputes or common errors: each section reports those for its own topic. Use fewer sections only when the question is narrow. Order them as a reader should meet them.
 4. Give each section 3–5 rows of similar weight, so that every section is the same modest amount of work. A row is one thing to settle, with the record that would settle it (issuer, document or dataset, period, language). Mark as headline the one or two rows per section whose answers belong in the opening summary.
 5. Give each section 2–4 short starting searches, in the languages where the best sources are.
 
-Write ${run}/plan.md with your file tool (UTF-8): a "# <title>" line; "Question: <verbatim>"; "Search terms: <plain ASCII terms in English, the report language and the sources' languages>"; the line "as_of ${A.date} | tier ${depth} | status: running"; then one "## <section title>" block per section with its rows as "- <item> — record: <record>".
+Write ${run}/plan.md with your file tool (UTF-8): a "# <title>" line; "Question: <verbatim>"; "Search terms: <plain ASCII terms in English, the report language and the sources' languages>"; the line "as_of ${A.date} | tier ${depth} | status: running"; then one "## <section title>" line per section. The rows go only into the structured output.
 Reply through the structured output with the same plan. The report title and the section titles are in the report language.`
 
 const researchBrief = (s, all, records, gap) => `You research and write one section of a research report. Today is ${A.date}.
@@ -130,17 +132,25 @@ Write two files with your file tool (UTF-8)
 1. ${run}/notes/${s.id}.md — one receipt line per fact you cite, at most ${D.receipts}:
    - <fact> — "<exact span from the snapshot, at most 40 words>" <URL> (opened ${A.date}; primary|official|scholarly|press|lead[; unverified])
    For a table, the span is the row with its header, unit and period. Add "Not found: <what>. Queries: ..." and "Blocked: <URL> (<reason>)" lines.
+   End the file with one line per row, in the order given: "Row: <item> | <state> | <note>", and one line per conflict: "Conflict: <claim> | A: <what A says> <URL> | B: <what B says> <URL> | <verdict> | settled|open". They hold what your structured output holds; a script builds the coverage table and the conflict ledger from them.
 2. ${run}/sections/${s.id}.md — the finished section in the report language, at most ${D.words} words, starting with the line "## ${s.title}":
    - Make it dense with sourced specifics: who, what, when, where, how much, in what order. Every sentence should tell the reader something concrete.
    - ${STYLE}
    - Cite with local numbers [1], [2] and end the file with a "## Sources" list, one line per source: [1] Title — Publisher, year. URL
-   - Where sources disagree, give your verdict in one sentence and say what the other side claims; the report has one table of disputes at its end, so do not add your own. Two of your sources giving different dates or figures for the same thing is a conflict to report, even when one of them is an encyclopedia.
+   - Where sources disagree, give your verdict in one clause and say what the other side claims; the report has one table of disputes at its end, so do not add your own. Two of your sources giving different dates or figures for the same thing is a conflict to report, even when one of them is an encyclopedia.
    - Do not repeat in a table what the prose already says, and do not open or close with a summary.
 
 Then check your section: ${py} "${assemble}" lint "${run}" ${s.id} --check "${check}"
 It lists numbers, dates and quotes that do not match the cited snapshot or receipt, figures without a citation, and citations without a source line. Clear each flag: correct the text from the page, add the missing receipt or citation, or mark the claim † with a footnote saying it could not be confirmed. A figure you derived yourself (a calendar conversion, a sum) will not match its source: say in the text that it is derived and leave the flag. Do not delete a true claim only to clear a flag.
 
 Reply through the structured output: every row with its state, the conflicts you met, leads outside your rows, and your counts.`
+
+const editBrief = (s) => `You edit one section of a research report for clarity. The file is ${run}/sections/${s.id}.md, in ${lang}.
+1. If ${run}/edits/${s.id}.orig.md exists, copy it back over the section first (an earlier edit stopped); otherwise copy the section unchanged to it.
+2. Rewrite ${run}/sections/${s.id}.md in place for a busy non-specialist. ${STYLE} Keep the first line, every number, date, name, quote and citation marker [n] with the claim it supports, the footnotes and the "## Sources" list exactly. Cut repetition and filler, split long sentences, and add no facts.
+3. Run DIFF = ${py} "${check}" diff "${run}/edits/${s.id}.orig.md" "${run}/sections/${s.id}.md"
+   It lists every number, citation, quote or source the edit lost or changed, and exits 1 when there is one. Put each back and run DIFF again. If it still reports a loss after two rounds, copy ${run}/edits/${s.id}.orig.md back over the section.
+Reply through the structured output.`
 
 const criticBrief = (rows, conflicts, leads) => `You are the completeness critic of a research report. Today is ${A.date}.
 Question (verbatim): ${A.question}
@@ -164,21 +174,20 @@ Question (verbatim): ${A.question}
 Report language: ${lang}.${scope}
 
 Drafts: ${run}/sections/ (${s.ids ? s.ids.join(', ') : 'every .md file'}). Receipts: ${run}/notes/. Page snapshots: ${run}/pages/. House style: ${A.style ? slash(A.style) : 'short plain sentences, answer first'}; read it first.
-BUILD = ${py} "${assemble}" build "${run}"${s.ids ? ' --order ' + s.ids.join(',') : ''} --sources "${H.sources}"
-It merges front.md, the drafts and back.md into ${run}/report.md with one numbering and one sources list, and prints warnings.
+BUILD = ${py} "${assemble}" build "${run}"${s.ids ? ' --order ' + s.ids.join(',') : ' --complete'} --sources "${H.sources}"
+It merges front.md, the drafts and back.md into ${run}/report.md with one numbering and one sources list, and prints warnings.${s.ids ? '' : ' It leaves out drafts that were cut off; name them under the unknowns as sections that are missing.'}
 
-1. Run BUILD, then read the drafts in ${run}/sections/ once. report.md holds the same text renumbered, so there is no need to read it as well.
+1. ${s.ids ? (s.stopped.length ? `Some editors stopped before their check: copy ${s.stopped.map((id) => `${run}/edits/${id}.orig.md`).join(', ')} back over sections/<id>.md, where the file exists. ` : '') : `An editor may have stopped mid-edit: for each ${run}/edits/<id>.orig.md, run ${py} "${check}" diff "${run}/edits/<id>.orig.md" "${run}/sections/<id>.md" and copy the .orig.md back over the section when it exits 1. `}Run BUILD, then read the drafts in ${run}/sections/ once. report.md holds the same text renumbered, so there is no need to read it as well.
 2. If two sections contradict each other on a fact, settle it with the source ladder from the receipts, correct the weaker section's file and keep the dispute for step 4. When a date or figure you want for the answer rests only on a lead-class source, search the snapshots in ${run}/pages/ with Grep for a stronger page that gives it; if the pages disagree, that is a dispute for step 4. Fix what BUILD warned about in the section files. Add --order with the section ids if another order reads better.
 3. Write ${run}/front.md in the report language: ${s.title ? `the line "# ${s.title}"` : `the "# ..." title line of ${run}/plan.md`}; an answer of 5–8 sentences that stands on its own and answers the question directly; then a "## ${H.glance}" table of 8–15 rows (a timeline for history, a comparison for options, key figures for a market). Cite as the drafts do: local numbers [1], [2] and a closing "## Sources" list whose lines you copy from the drafts.
-4. Write ${run}/back.md in the same format: a "## ${H.conflicts}" table (topic | A says | B says | verdict | why, with the column names in the report language) from the disputes below and those in the drafts, then "## ${H.unknowns}": what was not found or stays uncertain, in plain words.${H.sources === 'Sources' ? ` Translate "${H.glance}", "${H.conflicts}" and "${H.unknowns}" when the report language is not English.` : ''} Every figure in front.md and back.md carries its citation, inside tables too.
+4. Write ${run}/back.md in the same format: a "## ${H.conflicts}" table (topic | A says | B says | verdict | why, with the column names in the report language) of at most 8 rows: only disputes still open and those behind a fact in the answer or the table. Settled ones stay in the drafts and in the conflict ledger of evidence.md. Then "## ${H.unknowns}": what was not found or stays uncertain, in plain words.${H.sources === 'Sources' ? ` Translate "${H.glance}", "${H.conflicts}" and "${H.unknowns}" when the report language is not English.` : ''} Every figure in front.md and back.md carries its citation, inside tables too.
    Disputes reported:
-${s.conflicts ? s.conflicts.map((c) => `   - ${c.claim}: A ${c.a}; B ${c.b}; verdict: ${c.verdict}`).join('\n') || '   - none' : '   - collect them from the drafts and the notes'}
+${s.conflicts ? s.conflicts.map((c) => `   - ${c.claim}: A ${c.a}; B ${c.b}; verdict: ${c.verdict}`).join('\n') || '   - none' : '   - see the Conflict: lines in the notes'}
    Rows not settled:
-${s.open ? s.open.map((r) => `   - ${r.section} | ${r.item} | ${r.state}${r.note ? ': ' + r.note : ''}`).join('\n') || '   - none' : '   - see the "Not found" lines in the notes'}${s.lost && s.lost.length ? `\n   Sections that failed and are missing: ${s.lost.join('; ')}` : ''}
-5. Write ${run}/evidence.md: the host line "Claude Code | WebSearch | shell+python+network | workflow agents | files"; the method in 3–5 lines; the coverage table; the conflict ledger; and these two lines exactly, each on its own line: "Source check: pending" and "Source mix: pending".
-${s.coverage || `Build the coverage table yourself (section | row | state | note): the rows are in ${run}/plan.md, and their states (COVERED, CONFLICT, NOT-FOUND, NOT SEARCHED) follow from the receipts and the "Not found" lines in the notes.`}
+${s.open ? s.open.map((r) => `   - ${r.section} | ${r.item} | ${r.state}${r.note ? ': ' + r.note : ''}`).join('\n') || '   - none' : '   - see the Row: lines in the notes'}${s.lost && s.lost.length ? `\n   Sections that failed and are missing: ${s.lost.join('; ')}` : ''}
+5. Run ${py} "${assemble}" evidence "${run}". It writes ${run}/evidence.md (method, coverage table, conflict ledger) from the Row: and Conflict: lines of the notes; do not write that file yourself.
 6. Run BUILD again, then CHECK = ${py} "${assemble}" check "${run}" --check "${check}"
-   It matches every cited number, date and quote against the receipts and snapshots, answers the flags of claims already marked †, and prints the flags still open. Answer each open flag in its disposition cell of ${run}/check.md: fixed, derived, false alarm: <reason>, or † (mark the claim † in report.md with a footnote). From here on correct report.md directly and do not run BUILD again. Do not delete a claim only to clear a flag. Run CHECK once more.
+   It matches every cited number, date and quote against the receipts and snapshots, answers the flags of claims already marked †, and prints the flags still open, then hedge-mismatch lines: figures the answer or a table states firmly that a section hedges. Hedge each such figure in report.md the way the body does, unless the two sentences are about different things. Answer each open flag in its disposition cell of ${run}/check.md: fixed, derived, false alarm: <reason>, or † (mark the claim † in report.md with a footnote). From here on correct report.md directly and do not run BUILD again. Do not delete a claim only to clear a flag. Run CHECK once more.
 7. In ${run}/plan.md change "status: running" to "status: done".
 
 ${LADDER}
@@ -216,17 +225,23 @@ const sections = plan.sections.slice(0, D.sections).map((s, i) => ({ ...s, id: '
 log(`Plan: ${sections.length} sections, ${sections.reduce((n, s) => n + s.rows.length, 0)} rows`)
 
 const done = []
+const stopped = [] // sections whose editor failed, perhaps mid-edit: the writer puts the original back
+const written = (r) => r && !r.no_web && r.files_written !== false
 const wave = async (list, all, gap) => {
+  const stage = gap ? 'Gaps' : 'Research'
+  // each section is edited as soon as its research ends; a failed edit leaves the researcher's draft in place
   const results = await parallel(
-    list.map((s) => () =>
-      ask(researchBrief(s, all, plan.records, gap), { label: 'research:' + s.id, phase: gap ? 'Gaps' : 'Research', schema: RESEARCH, effort: 'medium' }),
-    ),
+    list.map((s) => async () => {
+      const r = await ask(researchBrief(s, all, plan.records, gap), { label: 'research:' + s.id, phase: stage, schema: RESEARCH, effort: 'medium' })
+      if (written(r)) {
+        const e = await ask(editBrief(s), { label: 'edit:' + s.id, phase: stage, schema: EDIT, effort: 'low' })
+        if (e && !e.kept) log(`${s.id}: the edit lost a fact, so the original draft stays`)
+        if (!e) stopped.push(s.id)
+      }
+      return r
+    }),
   )
-  list.forEach((s, i) => {
-    const r = results[i]
-    if (r && !r.no_web && r.files_written !== false) done.push({ s, r })
-    else lost.push(s.title)
-  })
+  list.forEach((s, i) => (written(results[i]) ? done.push({ s, r: results[i] }) : lost.push(s.title)))
   return results.filter(Boolean)
 }
 
@@ -265,11 +280,8 @@ if (lost.length) log(`Sections that did not finish: ${lost.join('; ')}`)
 
 phase('Write')
 const rows = allRows()
-const coverage = ['| section | row | state | note |', '|---|---|---|---|']
-  .concat(rows.map((r) => `| ${r.section} | ${r.item}${r.headline ? ' (headline)' : ''} | ${r.state} | ${r.note.replace(/\|/g, '/')} |`))
-  .join('\n')
 const ids = done.map((d) => d.s.id)
-const w = await ask(writeBrief({ ids, title: plan.title, coverage, conflicts: allConflicts(), open: rows.filter(isOpen), lost }), { label: 'write', phase: 'Write', schema: WRITE, effort: 'high' })
+const w = await ask(writeBrief({ ids, stopped, title: plan.title, conflicts: allConflicts(), open: rows.filter(isOpen), lost }), { label: 'write', phase: 'Write', schema: WRITE, effort: 'high' })
 const base = {
   run,
   depth,
