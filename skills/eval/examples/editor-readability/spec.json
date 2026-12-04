@@ -1,0 +1,58 @@
+{
+ "name": "editor readability",
+ "about": "Does the deep-research section editor make a section read better without losing facts? section.md is a real section draft before editing (s3.orig.md of a 2026-12-04 vafer:deep-research run on the EU AI Act); style.md is a copy of skills/research/references/style.md. asis leaves the section as it is; editor.md is editBrief from skills/deep-research/workflows/deep-research.js, copied by hand with STYLE written out and the paths pointed at the cell, and without its backup step (1) and its diff step (3), which the facts guard replaces.",
+ "fixture": "fixture",
+ "task": "The folder {RUN} holds section.md, one section of a research report in Turkish, and style.md, the report's house style. Work only inside {RUN}.",
+ "arms": [
+  {
+   "name": "asis",
+   "brief": "briefs/asis.md",
+   "effort": "low"
+  },
+  {
+   "name": "editor",
+   "brief": "briefs/editor.md",
+   "effort": "low",
+   "source": {
+    "file": "skills/deep-research/workflows/deep-research.js",
+    "function": "editBrief"
+   }
+  }
+ ],
+ "reps": 5,
+ "outputs": [
+  "section.md"
+ ],
+ "metrics": [
+  {
+   "name": "readability",
+   "kind": "judge",
+   "role": "target",
+   "file": "section.md",
+   "effort": "medium",
+   "question": "Which version would a busy reader follow more easily? Both carry the same facts, so judge only how each one reads."
+  },
+  {
+   "name": "facts",
+   "kind": "cmd",
+   "role": "guard",
+   "better": "lower",
+   "tolerance": 0,
+   "value": "exit",
+   "cmd": "{PYTHON} \"{SPEC}/../../../research/scripts/vafer_check.py\" diff \"{FIXTURE}/section.md\" section.md"
+  },
+  {
+   "name": "words",
+   "kind": "words",
+   "role": "guard",
+   "file": "section.md",
+   "better": "higher",
+   "tolerance": 0.25
+  }
+ ],
+ "compare": [
+  "asis",
+  "editor"
+ ],
+ "web": false
+}

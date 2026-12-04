@@ -93,13 +93,15 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(len(out["args"]["cells"]), 15)
         arms = {cid: c["arm"] for cid, c in json.loads((run / "cells.json").read_text(encoding="utf-8"))["cells"].items()}
         self.assertEqual(sorted(set(arms.values())), ["control", "new", "old"])
+        ideas = len(re.findall(r"^\d+\. ", (EXAMPLE / "fixture" / "ideas.md").read_text(encoding="utf-8"), re.M))
         for cid, arm in sorted(arms.items()):
             cell = run / "cells" / cid
             code, mark = run_cmd(run / "mark.py", cid, "start")
             self.assertEqual(code, 0, mark)
             self.assertTrue((cell / "TASK.md").is_file())
-            numbers = [1, 2, 3, 4, 5] if arm == "new" else [3, 4]  # wide for new, narrow for old and the control
-            scores = [{"id": i, "score": numbers[i % len(numbers)]} for i in range(1, 13)]
+            # wide for new; clustered for old and the control: most ideas get a 3, more than the 0.4 pass share
+            numbers = [1, 2, 3, 4, 5] if arm == "new" else [3, 3, 3, 4]
+            scores = [{"id": i, "score": numbers[i % len(numbers)]} for i in range(1, ideas + 1)]
             (cell / "scores.json").write_text(json.dumps({"scores": scores, "top": list(range(1, 9))}), encoding="utf-8")
             code, mark = run_cmd(run / "mark.py", cid, "end")
             self.assertEqual(code, 0, mark)
@@ -112,6 +114,10 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("control fails", out["line"])
         scores = json.loads((run / "scores.json").read_text(encoding="utf-8"))
         self.assertTrue(all(c["valid"] for c in scores["cells"].values()))
+        tests = scores["tests"]
+        self.assertLess(tests["ties"]["new"], tests["ties"]["old"])
+        self.assertGreater(tests["stdev"]["new"], tests["stdev"]["old"])
+        self.assertFalse(tests["scored"]["broken"])
         self.assertTrue((run / "eval.md").is_file())
 
 

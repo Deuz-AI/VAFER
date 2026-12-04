@@ -240,15 +240,15 @@ class ExampleTest(unittest.TestCase):
         spec = json.loads((EXAMPLE / "spec.json").read_text(encoding="utf-8"))
         self.assertEqual(spec["outputs"], ["scores.json"])
         self.assertEqual(sorted(a["name"] for a in spec["arms"]), ["control", "new", "old"])
-        roles = {m["role"]: m for m in spec["metrics"]}
-        self.assertEqual((roles["target"]["kind"], roles["target"]["agg"]), ("json", "distinct"))
-        self.assertIn("pass", roles["target"])
+        main = next(m for m in spec["metrics"] if m["role"] == "target")
+        self.assertEqual((main["kind"], main["agg"], main["better"]), ("json", "mode_share", "lower"))
+        self.assertIn("pass", main)
         old = (EXAMPLE / "briefs" / "old.md").read_text(encoding="utf-8").strip()
         new = (EXAMPLE / "briefs" / "new.md").read_text(encoding="utf-8")
         self.assertTrue(new.startswith(old.split("\n\n")[0]))
         self.assertIn("judgeBrief", json.dumps(spec))
         ideas = re.findall(r"^\d+\. ", (EXAMPLE / "fixture" / "ideas.md").read_text(encoding="utf-8"), re.M)
-        self.assertEqual(len(ideas), 12)
+        self.assertTrue(40 <= len(ideas) <= 50, len(ideas))
 
 
 if __name__ == "__main__":
