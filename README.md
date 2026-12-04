@@ -102,7 +102,7 @@ These results were measured on the earlier versions: vafer-research 0.0.4, vafer
 
 The samples are small: one run per arm, and the judges are models. In the deep-research comparison no checked fact was wrong in either arm; the one unsupported fact could not be verified either way. The full records are [vafer-research 0.0.4](docs/history/v0.0.4-results.md) and [vafer-deep-research 0.1.0](docs/history/vafer-deep-research-evaluation.md).
 
-**vafer:eval** 0.1.0, one live run: 15 of 15 cells valid and the verdict NOTHING TO FIX, because the example was too easy, for about 820k tokens.
+**vafer:eval** 0.2.0, two live runs: on judge-ties 15 of 15 cells were valid and the new brief cut the tie share from 0.352 to 0.283 (p 0.012), yet the control gate printed NOTHING TO FIX, a rule fixed in 0.3; 881k tokens in 23 seconds. On editor-readability 10 of 10 cells were valid and the judges preferred the editor 5–0, but 4 of 5 edits detached a citation, so the facts guard broke and the verdict was KEEP OLD; 1,233k tokens in 53 seconds.
 
 ## More
 
@@ -124,8 +124,8 @@ The samples are small: one run per arm, and the judges are models. In the deep-r
 | | standard | 5 ideators and 2 builders | 12 | about 4 min |
 | | deep | 8 ideators and 4 builders | 17 | about 8 min |
 | vafer:build | any plan | One implementer per task, one gate per wave, a starter and a reviewer | tasks + waves + 2 | about 5 min per wave, plus 5 |
-| vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 4 min at low effort, 8 at medium, 15 at high |
-| | 2 arms × 5 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 21 | about 13 min |
+| vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 1 min at low effort (measured), 2 at medium and 4 at high (guesses) |
+| | 2 arms × 5 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 21 | about 3 min at low effort with medium judges (measured: 53 s) |
 
 The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
@@ -205,5 +205,5 @@ The tests run offline. The four workflow tests need Node, and the build tests ne
 <br>
 
 <div align="center">
-<sub>vafer 0.4.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0 · eval 0.2.0</sub>
+<sub>vafer 0.5.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0 · eval 0.3.0</sub>
 </div>

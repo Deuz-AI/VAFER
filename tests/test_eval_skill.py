@@ -44,7 +44,7 @@ class SkillHygieneTest(unittest.TestCase):
         self.assertEqual(fields["name"], "eval")
         self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
         self.assertIn("/vafer:eval", fields["description"])
-        for part in ("suite: vafer", "module: eval", "version: 0.2.0"):
+        for part in ("suite: vafer", "module: eval", "version: 0.3.0"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):
@@ -71,6 +71,24 @@ class SkillHygieneTest(unittest.TestCase):
             self.assertTrue((SKILL_DIR / "examples" / name / "spec.json").is_file(), name)
         for part in ("`judge`", " pairs ", "inconsistent", "est_tokens", "both orders", "token"):
             self.assertIn(part, body)
+
+    def test_launch_passes_prep_args_unchanged(self):
+        body = split_skill()[1]
+        launch = re.search(r"Workflow\(\{.*?\}\)", body, re.S)
+        self.assertIsNotNone(launch)
+        self.assertIn("args: <the args object prep printed>", launch.group(0))
+        self.assertNotIn("script:", launch.group(0))  # prep's args carry the script path
+        self.assertNotIn("...<prep", body)
+
+    def test_skill_names_the_placeholders_and_the_gate(self):
+        body = split_skill()[1]
+        for part in ("{RUN}", "{PYTHON}", "{SPEC}"):
+            self.assertIn(part, body)
+        gate = next(line for line in body.splitlines() if line.startswith("- `NOTHING TO FIX`"))
+        self.assertIn("80%", gate)
+        self.assertIn("control", gate.split("80%", 1)[1])  # the new brief does not beat the control
+        self.assertIn("p ≤ 0.05", gate)
+        self.assertIn("10 hücre + 10 jüri · 21 ajan · low/medium · ~3 dk · ~1,3 M token", body)
 
     def test_script_budget_and_stdlib_only(self):
         source = SCRIPT.read_text(encoding="utf-8")
