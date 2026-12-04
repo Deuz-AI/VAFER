@@ -195,6 +195,42 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(scores["tests"]["readability"]["p_new"], 0.1875)
         self.assertEqual(out["verdict"], "KEEP OLD")
         self.assertIn("readability 4–1", out["line"])
+        self.assertFalse([f for f in out["flags"] if "short of p" in f])
+
+    def test_four_wins_and_one_inconsistent_pair_are_too_few(self):
+        self.ready()
+        self.by_pair([("new", "new")] * 4 + [("A", "A")])
+        out, scores = self.score()
+        self.assertEqual(scores["tests"]["readability"]["p_new"], 0.0625)
+        self.assertEqual(out["verdict"], "TOO FEW")
+        self.assertIn("readability: new won 4 of 5 pairs and lost none, short of p ≤ 0.05; prep again with more reps",
+                      out["flags"])
+        self.assertTrue(out["line"].startswith("vafer:eval TOO FEW · readability 4–0 (1 inconsistent, p 0.062)"))
+        self.assertEqual(scores["flags"], out["flags"])
+
+    def test_three_wins_and_two_ties_are_too_few(self):
+        self.ready()
+        self.by_pair([("new", "new")] * 3 + [("tie", "tie")] * 2)
+        out, _ = self.score()
+        self.assertEqual(out["verdict"], "TOO FEW")
+        self.assertIn("readability: new won 3 of 5 pairs and lost none, short of p ≤ 0.05; prep again with more reps",
+                      out["flags"])
+
+    def test_two_wins_and_three_ties_keep_the_old(self):
+        self.ready()
+        self.by_pair([("new", "new")] * 2 + [("tie", "tie")] * 3)
+        out, _ = self.score()
+        self.assertEqual(out["verdict"], "KEEP OLD")
+        self.assertFalse([f for f in out["flags"] if "short of p" in f])
+
+    def test_an_undecided_judge_with_a_broken_guard_keeps_the_old(self):
+        self.ready()
+        self.fill(words={"old": 9, "new": 5})
+        self.by_pair([("new", "new")] * 4 + [("A", "A")])
+        out, scores = self.score()
+        self.assertTrue(scores["tests"]["words"]["broken"])
+        self.assertEqual(out["verdict"], "KEEP OLD")
+        self.assertFalse([f for f in out["flags"] if "short of p" in f])
 
     def test_five_wins_for_old_break_a_judge_guard(self):
         self.ready(metrics=[{**WORDS, "role": "target", "tolerance": 0}, {**JUDGE, "role": "guard"}])
@@ -253,10 +289,26 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(out["est_agents"], 6 + 1 + 6)  # cells, the runner, 2 folders per pair
         self.assertEqual(out["est_tokens"], 60000 * 13)  # 60,000 per agent, judge folders alike
         self.assertEqual(out["est_minutes"], 1 + 4)  # low cells, then the high judges, which cover the runner
+        code, out = self.prep(reps=4, run="run4")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["warnings"], ["a judge metric needs 5 reps or more: fewer than 5 pairs can never reach "
+                                           "p <= 0.05"])
         code, out = self.prep(reps=5, run="run5")
-        self.assertEqual((code, out["warnings"]), (0, []))
+        self.assertEqual(code, 0, out)
         self.assertEqual(out["est_agents"], 10 + 1 + 10)
         self.assertEqual(out["est_tokens"], 60000 * 21)
+
+    def test_five_to_seven_reps_warn_how_many_pairs_may_miss_and_eight_do_not(self):
+        for reps, room in ((5, 0), (6, 1), (7, 2)):
+            with self.subTest(reps=reps):
+                code, out = self.prep(reps=reps, run=f"run{reps}")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(out["warnings"], [f"with {reps} reps a judge metric decides only when at most {room} "
+                                                   "pairs are ties, inconsistent or lost; 8 reps leave room for three"])
+        code, out = self.prep(reps=8, run="run8")
+        self.assertEqual((code, out["warnings"]), (0, []))
+        code, out = self.prep(metrics=[{**WORDS, "role": "target"}], reps=5, run="plain")
+        self.assertEqual((code, out["warnings"]), (0, []))
 
     def test_a_spec_without_a_judge_metric_has_no_judge_in_its_args(self):
         code, out = self.prep(metrics=[{**WORDS, "role": "target"}])
@@ -275,7 +327,8 @@ class JudgeTest(unittest.TestCase):
                 self.assertEqual(len(out["errors"]), 1, out)
 
     def test_usage_text_names_the_pairs_command(self):
-        for part in ("pairs <run>", "judges.json", "verdict.json", "judge (file, question"):
+        for part in ("pairs <run>", "judges.json", "verdict.json", "judge (file, question", "TOO FEW", "undecided",
+                     "8 reps"):
             self.assertIn(part, ve.__doc__)
 
 

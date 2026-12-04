@@ -10,9 +10,9 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
       top); est_tokens = 60,000 per agent, measured (881k for 15 agents, 1,233k for 21); est_minutes = the highest
       arm effort (low 1, medium 2, high 4), plus 3 for web, plus the highest judge effort, which covers the runner.
       Measured: low cells (23 s for 15) and medium judges (53 s for 10 low cells and 10 judges); the medium and high
-      figures for cells are guesses. warnings: a judge metric with fewer than 5 reps, as fewer than 5 pairs never
-      reach p <= 0.05. Error names: missing-field, unknown-metric-kind, too-few-arms, too-many-arms, too-many-cells,
-      missing-brief, missing-fixture, fixture-too-large, bad-value.
+      figures for cells are guesses. warnings: a judge metric under 8 reps (under 5 it never reaches p <= 0.05, at 5
+      to 7 it decides only when at most reps - 5 pairs are not wins). Error names: missing-field, unknown-metric-kind,
+      too-few-arms, too-many-arms, too-many-cells, missing-brief, missing-fixture, fixture-too-large, bad-value.
       Copies the fixture to <run>/fixture/ (the clean copy) and to <run>/cells/c01 .. cNN, the arm of each cell
       drawn by a shuffle seeded from the spec file's hash. Writes <run>/cells.json {spec_file, spec_hash,
       fixture_hash, spec: the checked spec with absolute paths, cells: {c01: {arm, rep, task}}}, the helper
@@ -32,7 +32,9 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
       {verdict, line, main, flags, cells: {c01: {arm, rep, valid, values}}, arms: {arm: {cells, valid, metrics: {m: {n,
       mean, stdev, spread, pass_rate?}}}}, tests: {m: {old, new, p_better, p_worse, p_vs_control?, broken?}}}; eval.md
       as a table. p_vs_control (script targets, when there is a control): new against the control, same test.
-      NOTHING TO FIX: the control passes every target in 80% of its cells and no p_vs_control <= 0.05.
+      TOO FEW: under 3 valid cells in old or new, or KEEP OLD with no guard broken, no target worse and a judge target
+      undecided (new won over half its pairs, lost none, p_new > 0.05; a flag names it). NOTHING TO FIX: the control
+      passes every target in 80% of its cells and no p_vs_control <= 0.05.
       A judge metric's test is {pairs, wins_new, wins_old, ties, inconsistent, p_new, p_old, positions: {first,
       second}, lost}: a pair is a win when both its folders prefer the same arm, inconsistent when they disagree, a
       tie when either says tie; p is the exact one-sided sign test over the wins; a folder with no verdict is lost
@@ -284,8 +286,9 @@ def cmd_prep(spec_path: Path, run: Path):
     folders = 2 * spec["reps"] * len(judges)  # at most one pair per rep
     minutes = max(MINUTES[a["effort"]] for a in spec["arms"]) + 3 * spec["web"] + max(
         [MINUTES[m.get("effort", "medium")] for m in judges], default=0)  # the judge wave covers the runner
-    warn = ["a judge metric needs 5 reps or more: fewer than 5 pairs can never reach p <= 0.05"] * (
-        bool(judges) and spec["reps"] < 5)
+    warn = [f"with {r} reps a judge metric decides only when at most {r - 5} pairs are ties, inconsistent or lost; 8 "
+            "reps leave room for three" if r > 4 else "a judge metric needs 5 reps or more: fewer than 5 pairs can "
+            "never reach p <= 0.05" for r in [spec["reps"]] * (bool(judges) and spec["reps"] < 8)]
     agents = len(cells) + (1 + folders if judges else 0)
     return 0, {"ok": True, "args": {"run": run.as_posix(), "python": sys.executable, "script": Path(
         __file__).resolve().as_posix(), "web": spec["web"], "cells": args, **({"judge": True} if judges else {})},
@@ -472,12 +475,15 @@ def cmd_score(run: Path):
     passes = all(arms[control]["metrics"][g]["pass_rate"] >= GATE for g in gated) if control and gated else None
     targets = [tests[m["name"]] for m in every if m["role"] == "target"]
     passes_on = passes and not any(t.get("p_vs_control", 1) <= ALPHA for t in targets)  # new beats it: go on
-    verdict = "TOO FEW" if min(arms[old]["valid"], arms[new]["valid"]) < 3 else "NOTHING TO FIX" if passes_on else \
-        "ADOPT" if any(t["p_better"] <= ALPHA for t in targets) and not any(t["p_worse"] <= ALPHA for t in targets) \
-        and not any(t.get("broken") for t in tests.values()) else "KEEP OLD"
+    keep = not any(t["p_worse"] <= ALPHA if t["role"] == "target" else t.get("broken") for t in tests.values())
+    few, adopt = min(arms[old]["valid"], arms[new]["valid"]) < 3, keep and any(t["p_better"] <= ALPHA for t in targets)
+    short = [f"{n}: new won {t['wins_new']} of {t['pairs']} pairs and lost none, short of p ≤ 0.05; prep again with "
+             "more reps" for n, t in tests.items() if t["role"] == "target" and t.get("wins_old") == 0 and 2 * t[
+             "wins_new"] > t["pairs"] and t["p_new"] > ALPHA] * (keep and not (adopt or few or passes_on))  # undecided
+    verdict = "TOO FEW" if few or short else "NOTHING TO FIX" if passes_on else "ADOPT" if adopt else "KEEP OLD"
     changed, lost = tree_hash(run / "fixture") != state["fixture_hash"], [c for c in cells if not cells[c]["valid"]]
     exits = {m["name"] for m in metrics if m["kind"] == "cmd" and m.get("value") == "exit"}  # 0 or 1: no spread
-    flags = ["fixture changed"] * changed + [f"spread {x} on {a} {n}" for a in (old, new) for n, st in arms[a][
+    flags = ["fixture changed"] * changed + short + [f"spread {x} on {a} {n}" for a in (old, new) for n, st in arms[a][
         "metrics"].items() if n not in exits and (x := st["spread"] or 0) > SPREAD] + alone
     judged = [(n, t) for n, t in tests.items() if t.get("kind") == "judge"]
     for n, t in judged:  # a judge that keeps to one position reads the order, not the text
