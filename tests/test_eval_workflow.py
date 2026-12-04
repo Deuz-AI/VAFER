@@ -16,6 +16,7 @@ MAX_WORKFLOW_LINES = 200
 EFFORTS = ("low", "medium", "high")
 RUN = "C:/p/.vafer/bench/2026-12-04-judge-ties"
 PY = "C:/Python313/python.exe"
+SCRIPT = "C:/p/skills/eval/scripts/vafer_eval.py"
 
 
 def cells(n, model_every=0):
@@ -23,7 +24,7 @@ def cells(n, model_every=0):
              "model": ("opus" if model_every and i % model_every == 0 else None)} for i in range(1, n + 1)]
 
 
-ARGS = {"run": RUN, "python": PY, "web": False, "cells": cells(6, model_every=2)}
+ARGS = {"run": RUN, "python": PY, "script": SCRIPT, "web": False, "cells": cells(6, model_every=2)}
 JUDGES = [{"id": "j01", "effort": "medium", "model": None}, {"id": "j02", "effort": "medium", "model": None},
           {"id": "j03", "effort": "high", "model": "opus"}, {"id": "j04", "effort": "high", "model": "opus"}]
 FORBIDDEN = re.compile(r"eval|test|compare|score", re.I)
@@ -50,6 +51,18 @@ class EvalWorkflowTest(unittest.TestCase):
             self.assertIn("error", played["result"])
             self.assertEqual(played["calls"], [])
 
+    def test_missing_script_gives_ok_false_and_no_agent(self):
+        for script in (None, ""):
+            args = {k: v for k, v in ARGS.items() if k != "script"}
+            if script is not None:
+                args["script"] = script
+            for judge in (False, True):
+                played = self.play(args={**args, "judge": judge})
+                self.assertEqual(played["result"], {"ok": False,
+                                                    "error": "args.script is missing: pass the object prep printed"})
+                self.assertEqual(played["calls"], [])
+        self.assertNotIn("<this skill's folder>", WORKFLOW.read_text(encoding="utf-8"))
+
     def test_more_than_24_cells_give_ok_false(self):
         played = self.play(args={**ARGS, "cells": cells(25)})
         self.assertFalse(played["result"]["ok"])
@@ -67,9 +80,8 @@ class EvalWorkflowTest(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual((result["run"], result["cells"], result["lost"], result["agents"]),
                          (RUN, 6, [], 6))
-        self.assertIn(PY, result["score"])
-        self.assertIn(f'score "{RUN}"', result["score"])
-        script = self.play(args={**ARGS, "script": "C:/s/vafer_eval.py"})["result"]["score"]
+        self.assertEqual(result["score"], f'{PY} "{SCRIPT}" score "{RUN}"')
+        script = self.play(args={**ARGS, "script": "C:\\s\\vafer_eval.py"})["result"]["score"]
         self.assertEqual(script, f'{PY} "C:/s/vafer_eval.py" score "{RUN}"')
 
     def test_each_prompt_names_its_cell_and_the_mark_commands(self):
@@ -132,7 +144,7 @@ class EvalWorkflowTest(unittest.TestCase):
                          + [f"judge:{j['id']}" for j in JUDGES])
         calls = {c["label"]: c for c in played["calls"]}
         self.assertEqual(calls["pairs"]["effort"], "low")
-        self.assertIn(f'pairs "{RUN}"', calls["pairs"]["prompt"])
+        self.assertIn(f'{PY} "{SCRIPT}" pairs "{RUN}"', calls["pairs"]["prompt"])
         self.assertIn("ok", calls["pairs"]["schema"]["properties"])
         for j in JUDGES:
             call = calls["judge:" + j["id"]]

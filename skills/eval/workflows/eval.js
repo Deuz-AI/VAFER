@@ -13,6 +13,7 @@ export const meta = {
 const A = args && typeof args === 'object' ? args : {}
 const missing = ['run', 'python', 'cells'].filter((k) => !A[k] || (k === 'cells' && (!Array.isArray(A.cells) || !A.cells.length)))
 if (missing.length) return { ok: false, error: 'missing args: ' + missing.join(', ') }
+if (!A.script) return { ok: false, error: 'args.script is missing: pass the object prep printed' }
 const MAX_CELLS = 24
 if (A.cells.length > MAX_CELLS) return { ok: false, error: `${A.cells.length} cells; the limit is ${MAX_CELLS}` }
 const EFFORTS = ['low', 'medium', 'high']
@@ -25,7 +26,7 @@ const slash = (x) => String(x).replace(/\\/g, '/').replace(/\/$/, '')
 const run = slash(A.run)
 const py = String(A.python)
 const web = A.web === true
-const script = A.script ? slash(A.script) : "<this skill's folder>/scripts/vafer_eval.py"
+const script = slash(A.script)
 const SCORE = `${py} "${script}" score "${run}"`
 
 const REPORT = {
