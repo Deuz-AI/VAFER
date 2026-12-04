@@ -16,7 +16,7 @@ Claude Code · Codex
 | [**vafer:deep-research**](skills/deep-research/SKILL.md) | `/vafer:deep-research <question>` | The same method as one workflow of 18 agents. A long report with 2.8 to 4.5 times the verified facts of built-in deep research. |
 | [**vafer:brainstorm**](skills/brainstorm/SKILL.md) | `/vafer:brainstorm <topic>` | 12 agents brainstorm. About 60 raw ideas become ranked concept cards in four minutes. |
 | [**vafer:build**](skills/build/SKILL.md) | `/vafer:build <plan>` | A written plan built in parallel waves on its own branch. A script commits each task only when its test command passes. |
-| [**vafer:eval**](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | The old brief, the new one and a control run several times each on frozen inputs. A script scores the outputs and prints a verdict. |
+| [**vafer:eval**](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | The old brief, the new one and a control run several times each on frozen inputs. A script scores the outputs, blind judges compare old and new in both orders, and a verdict comes with a cost estimate before launch. |
 
 ```text
 > /vafer:deep-research AB Yapay Zekâ Yasası (AI Act): yükümlülükler, yürürlük takvimi, cezalar …
@@ -57,7 +57,7 @@ vafer:research        plan → researchers → settle conflicts → gap wave →
 vafer:deep-research   plan → 8 researchers at once, each with an editor → script builds the report and evidence → writer → check
 vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator groups → 3 judges → script ranks → concept cards
 vafer:build           lint the plan → implementers per wave → script runs each test and commits → fixer → reviewer
-vafer:eval            prep the cells → one agent per cell, all at once → script scores → verdict
+vafer:eval            prep the cells → one agent per cell, all at once → blind judges in both orders → script scores → verdict
 ```
 
 Each editor's rewrite is kept only if `vafer_check.py diff` finds no lost number, quote or citation.
@@ -72,7 +72,7 @@ The brainstorm skill keeps apart three steps that spoil each other when they are
 
 The build skill lets no agent decide that a task is done: the script, its ledger and git do, and a cut-off run resumes from the ledger.
 
-The eval skill lets no model grade the outputs: the script counts what each cell wrote, and an exact permutation test decides whether the new brief beats the old one.
+The eval skill lets no model grade a single output: the script counts what each cell wrote, and an exact permutation test decides whether the new brief beats the old one. Where no count can answer, judges compare old and new blind, once in each order, and a pair counts only when both orders agree.
 
 ## Results
 
@@ -102,7 +102,7 @@ These results were measured on the earlier versions: vafer-research 0.0.4, vafer
 
 The samples are small: one run per arm, and the judges are models. In the deep-research comparison no checked fact was wrong in either arm; the one unsupported fact could not be verified either way. The full records are [vafer-research 0.0.4](docs/history/v0.0.4-results.md) and [vafer-deep-research 0.1.0](docs/history/vafer-deep-research-evaluation.md).
 
-**vafer:eval** has not been measured in a live run yet.
+**vafer:eval** 0.1.0, one live run: 15 of 15 cells valid and the verdict NOTHING TO FIX, because the example was too easy, for about 820k tokens.
 
 ## More
 
@@ -125,8 +125,9 @@ The samples are small: one run per arm, and the judges are models. In the deep-r
 | | deep | 8 ideators and 4 builders | 17 | about 8 min |
 | vafer:build | any plan | One implementer per task, one gate per wave, a starter and a reviewer | tasks + waves + 2 | about 5 min per wave, plus 5 |
 | vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 4 min at low effort, 8 at medium, 15 at high |
+| | 2 arms × 5 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 21 | about 13 min |
 
-The times are estimates for the current versions; the vafer:eval numbers have not been measured yet. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
+The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
 - A build run that is cut off resumes the same way, or from its ledger when the run id is lost.
@@ -171,8 +172,9 @@ The times are estimates for the current versions; the vafer:eval numbers have no
 
 | Command | What it does |
 |---|---|
-| `prep <spec> <run>` | Checks the spec, copies the frozen fixture into one folder per cell, assigns the arms by a seeded shuffle and writes each cell's `TASK.md`, `cells.json` and the `mark.py` helper. |
-| `score <run>` | Computes each metric per valid cell, runs an exact permutation test between old and new, checks that the fixture is unchanged and writes `scores.json` and `eval.md` with the verdict: ADOPT, KEEP OLD, NOTHING TO FIX or TOO FEW. |
+| `prep <spec> <run>` | Checks the spec, copies the frozen fixture into one folder per cell, assigns the arms by a seeded shuffle and writes each cell's `TASK.md`, `cells.json` and the `mark.py` helper. It prints the estimated agents, minutes and a rough token count. |
+| `pairs <run>` | Pairs the valid cells of old and new by rep and makes two blind judge folders per pair and judge metric, one per order, with the hidden map in `judges.json`. |
+| `score <run>` | Computes each metric per valid cell, runs an exact permutation test between old and new (a sign test for a judge metric), checks that the fixture is unchanged and writes `scores.json` and `eval.md` with the verdict: ADOPT, KEEP OLD, NOTHING TO FIX or TOO FEW. |
 
 The scripts need only Python's standard library. pypdf is used for PDFs when it is installed.
 
@@ -190,7 +192,7 @@ skills/
   deep-research/         SKILL.md · workflows/deep-research.js
   brainstorm/            SKILL.md · workflows/brainstorm.js
   build/                 SKILL.md · references/plan-format.md · workflows/build.js · scripts/vafer_build.py
-  eval/                  SKILL.md · examples/judge-ties/ · workflows/eval.js · scripts/vafer_eval.py
+  eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py
 tests/                   python -m unittest discover -s tests
 docs/research/           the research behind the design
 docs/history/            evaluation records
@@ -203,5 +205,5 @@ The tests run offline. The four workflow tests need Node, and the build tests ne
 <br>
 
 <div align="center">
-<sub>vafer 0.3.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0 · eval 0.1.0</sub>
+<sub>vafer 0.4.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0 · eval 0.2.0</sub>
 </div>

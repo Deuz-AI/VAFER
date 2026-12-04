@@ -44,7 +44,7 @@ class SkillHygieneTest(unittest.TestCase):
         self.assertEqual(fields["name"], "eval")
         self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
         self.assertIn("/vafer:eval", fields["description"])
-        for part in ("suite: vafer", "module: eval", "version: 0.1.0"):
+        for part in ("suite: vafer", "module: eval", "version: 0.2.0"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):
@@ -61,6 +61,15 @@ class SkillHygieneTest(unittest.TestCase):
             self.assertTrue((SKILL_DIR / rel).exists(), rel)
         for part in ("workflows/eval.js", "scripts/vafer_eval.py", "examples/judge-ties", " prep ", " score ",
                      "mark.py", "est_minutes", "TOO FEW", "NOTHING TO FIX", "ADOPT", "KEEP OLD"):
+            self.assertIn(part, body)
+
+    def test_skill_names_every_example_and_the_judge_metric(self):
+        body = split_skill()[1]
+        examples = set(re.findall(r"examples/([\w-]+)", body))
+        self.assertEqual(examples, {"judge-ties", "editor-readability"})
+        for name in examples:
+            self.assertTrue((SKILL_DIR / "examples" / name / "spec.json").is_file(), name)
+        for part in ("`judge`", " pairs ", "inconsistent", "est_tokens", "both orders", "token"):
             self.assertIn(part, body)
 
     def test_script_budget_and_stdlib_only(self):

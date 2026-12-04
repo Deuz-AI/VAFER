@@ -159,6 +159,7 @@ class SkillHygieneTests(unittest.TestCase):
             self.assertIn(f"\n| vafer:{name} |", readme, name)  # the Install table and the depths table
             self.assertIn(f"`vafer:{name}`", readme, name)  # the Install line
             self.assertIn(f"skills/{name}/", readme, name)  # the repository tree or a link
+        self.assertIn("eval 0.2.0", footer)
         for path in re.findall(r"`(skills/[^`\s]+)`", readme):
             self.assertTrue((REPOSITORY / path).exists(), path)
 
@@ -171,6 +172,7 @@ class PluginTests(unittest.TestCase):
         plugin = self.manifest("plugin.json")
         self.assertEqual(plugin["name"], "vafer")
         self.assertNotIn("license", plugin)  # the repository has no LICENSE file
+        self.assertEqual(plugin["version"], "0.4.0")
         footer = (REPOSITORY / "README.md").read_text(encoding="utf-8").rsplit("<sub>", 1)[1].split("</sub>")[0]
         self.assertIn(f"vafer {plugin['version']}", footer)
 
