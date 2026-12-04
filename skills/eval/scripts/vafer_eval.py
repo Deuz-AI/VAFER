@@ -15,7 +15,9 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
   <run>/mark.py <cell> start|end  -> {ok, cell, start, end?}. <cell> is c01 or the cell path. Writes the UTC time
       as JSON {start, end?} to <cell>/.mark; a start on a cell started before first restores the cell from
       <run>/fixture/ and its task text, and clears end.
-  score <run>  -> {ok, verdict, line, ...}: per-cell metrics, per-arm statistics and the verdict (next task).
+  score <run>  -> {ok, verdict, line, flags, valid, cells}. Valid cell: an end mark and every output. scores.json
+      {verdict, line, main, flags, cells: {c01: {arm, rep, valid, values}}, arms: {arm: {cells, valid, metrics: {m: {n,
+      mean, stdev, spread, pass_rate?}}}}, tests: {m: {old, new, p_better, p_worse, broken?}}}; eval.md as a table.
 
 Spec fields: name, fixture, task, arms [{name, brief?, effort?, model?}] (2-4, one control at most), reps (3-8,
 default 5, arms x reps <= 24), outputs, metrics [{name, kind, role, better, ...}], compare [old, new], web.
@@ -24,13 +26,14 @@ minutes; cmd (cmd, value?). Paths in the spec resolve against the spec file's fo
 """
 from __future__ import annotations
 
-import argparse, hashlib, json, random, re, shutil, sys
+import argparse, collections, contextlib, datetime, hashlib, itertools, json, math, os, random, re, shutil
+import statistics, subprocess, sys, tempfile
 from pathlib import Path
 
 EFFORTS, MINUTES = ("low", "medium", "high"), {"low": 4, "medium": 8, "high": 15}
 KINDS = {"words": ("file",), "count": ("file", "regex"), "repeats": ("file",), "json": ("file", "path"),
          "exists": ("file",), "minutes": (), "cmd": ("cmd",)}
-AGGS = ("len", "distinct", "mean", "min", "max")
+AGGS, CMD_LIMIT, ALPHA, GATE, SPREAD = ("len", "distinct", "mean", "min", "max"), 120, 0.05, 0.8, 0.3
 REQUIRED = ("name", "fixture", "task", "arms", "outputs", "metrics", "compare")
 MAX_CELLS, MAX_FIXTURE = 24, 50 * 1024 * 1024
 ARM_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -74,7 +77,6 @@ if __name__ == "__main__":
 
 class Refuse(Exception):
     """A refusal or bad input: exit 2 with {"ok": false, "error": ...} and, for a bad spec, the errors list."""
-
     def __init__(self, message, errors=None):
         super().__init__(message)
         self.errors = errors
@@ -221,8 +223,7 @@ def cmd_prep(spec_path: Path, run: Path):
     random.Random(int(digest[:16], 16)).shuffle(slots)
     arms, cells, args = {a["name"]: a for a in spec["arms"]}, {}, []
     for i, (arm, rep) in enumerate(slots, 1):
-        cid = f"c{i:02d}"
-        cell = run / "cells" / cid
+        cell = run / "cells" / (cid := f"c{i:02d}")
         shutil.copytree(run / "fixture", cell)
         line = spec["task"].replace("{RUN}", cell.as_posix())
         task = (f"{texts[arm]}\n\n{line}" if arm in texts else line) + "\n"
@@ -238,18 +239,138 @@ def cmd_prep(spec_path: Path, run: Path):
                                     "cells": args}, "cells": len(cells), "est_agents": len(cells),
                "est_minutes": minutes}
 
+def num(x):  # the number format of scores.json: whole numbers stay whole, the rest is rounded to 4 places
+    return None if x is None else int(x) if float(x).is_integer() else round(float(x), 4)
+
+def load_json(path):  # None when the file is missing or not JSON
+    with contextlib.suppress(OSError, ValueError):
+        return json.loads(read_text(path))
+
+def repeats(text: str, n: int) -> int:  # groups of n-word shingles in two or more '## ' sections
+    words = [re.findall(r"\w+", s.partition("\n")[2].lower()) for s in re.split(r"(?m)^## ", text)[1:]]
+    shingles = [[tuple(w[i:i + n]) for i in range(len(w) - n + 1)] for w in words]
+    count, seen, groups = collections.Counter(s for sh in shingles for s in set(sh)), set(), 0
+    for run in (set(r) for sh in shingles for shared, r in itertools.groupby(sh, lambda s: count[s] > 1) if shared):
+        groups, seen = groups + (not seen & run), seen | run  # a paragraph pasted into three sections counts once
+    return groups
+
+def json_value(path: Path, m: dict):  # the value at a dotted path; '*' walks a list; a list alone gives its length
+    data, steps, agg = load_json(path), str(m["path"]).split("."), m.get("agg")
+    values = [data]
+    for step in steps:
+        values = [x for v in values for x in (v if step == "*" and isinstance(v, list) else
+                  [v[step]] if isinstance(v, dict) and step in v else [])]
+    nums, one = [float(x) for x in values if isinstance(x, (int, float))], values[0] if len(values) == 1 else None
+    if data is None or agg in ("mean", "min", "max"):
+        return {"mean": statistics.fmean, "min": min, "max": max}[agg](nums) if data is not None and nums else None
+    return len({json.dumps(x, sort_keys=True) for x in values}) if agg == "distinct" else len(values) if \
+        agg == "len" or "*" in steps else len(one) if isinstance(one, (list, dict)) else \
+        float(one) if isinstance(one, (int, float)) else None
+
+def cmd_value(cell: Path, m: dict):  # the last number it prints, or the exit code with "value": "exit"
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(m["cmd"], shell=True, cwd=cell, stdout=out, stderr=subprocess.DEVNULL)
+        try:
+            code = proc.wait(timeout=CMD_LIMIT)
+        except subprocess.TimeoutExpired:  # on Windows the shell's children go too, or they would keep running
+            subprocess.run(f"taskkill /F /T /PID {proc.pid}", capture_output=True) if os.name == "nt" else proc.kill()
+            proc.wait()
+            return None
+        out.seek(0)
+        found = re.findall(r"-?\d+(?:\.\d+)?", out.read().decode("utf-8", errors="replace"))
+    return code if m.get("value") == "exit" else float(found[-1]) if found else None
+
+def metric(cell: Path, m: dict, marks: dict):  # one metric of one cell; None when it has no value
+    kind, path = m["kind"], cell / str(m.get("file", ""))
+    if kind == "minutes":
+        t = lambda k: datetime.datetime.strptime(marks[k], "%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        return (t("end") - t("start")).total_seconds() / 60 if marks.get("start") and marks.get("end") else None
+    text = read_text(path) if kind in ("words", "count", "repeats") and path.is_file() else None
+    return cmd_value(cell, m) if kind == "cmd" else json_value(path, m) if kind == "json" else int(path.is_file()) \
+        if kind == "exists" else None if text is None else len(text.split()) if kind == "words" else \
+        len(re.findall(m["regex"], text, re.M)) if kind == "count" else repeats(text, int(m.get("n", 8)))
+
+def perm_p(old: list, new: list, sign: int = 1) -> float:  # exact, one-sided: new sums as high (sign -1: as low)
+    pool, k = [sign * v for v in old + new], len(new)
+    hits = sum(sum(pool[i] for i in c) >= sum(pool[-k:]) - 1e-9 for c in itertools.combinations(range(len(pool)), k))
+    return hits / math.comb(len(pool), k) if old and new else 1.0
+
+def arm_stats(values: list, m: dict) -> dict:  # values: one per valid cell, None where the metric has none
+    v = [x for x in values if x is not None]
+    mean, sd = (statistics.fmean(v), statistics.stdev(v) if len(v) > 1 else 0.0) if v else (None, None)
+    st = {"n": len(v), "mean": num(mean), "stdev": num(sd), "spread": num(sd / abs(mean)) if mean else None}
+    if "pass" in m:
+        ok = [x is not None and (x >= m["pass"] if m["better"] == "higher" else x <= m["pass"]) for x in values]
+        st["pass_rate"] = num(sum(ok) / len(ok)) if ok else 0
+    return st
+
+def status_line(s: dict) -> str:  # built from scores.json alone
+    t, fmt, changed = s["tests"][s["main"]], lambda x: "-" if x is None else f"{x:.1f}", s["fixture_changed"]
+    control = [] if s["control_passes"] is None else [f"control {'passes' if s['control_passes'] else 'fails'}"]
+    return " · ".join([f"vafer:eval {s['verdict']}", f"{s['main']} {fmt(t['old'])} → {fmt(t['new'])} (p "
+                       f"{t['p_better']:.3f})", f"{s['valid']}/{len(s['cells'])} cells"] + control + [
+        f"guard {n} broken" for n, x in sorted(s["tests"].items()) if x.get("broken")] + ["fixture changed"] * changed)
+
+def cmd_score(run: Path):
+    state, cells = load_cells(run), {}
+    spec, metrics, (old, new) = state["spec"], state["spec"]["metrics"], state["spec"]["compare"]
+    for cid, info in sorted(state["cells"].items()):
+        cell, marks = run / "cells" / cid, load_json(run / "cells" / cid / ".mark") or {}
+        valid = bool(marks.get("end")) and all((cell / o).is_file() for o in spec["outputs"])
+        cells[cid] = {"arm": info["arm"], "rep": info["rep"], "valid": valid,
+                      "values": {m["name"]: num(metric(cell, m, marks)) for m in metrics} if valid else {}}
+    by = {a["name"]: [c for c in cells.values() if c["arm"] == a["name"]] for a in spec["arms"]}
+    got = {a: {m["name"]: [c["values"][m["name"]] for c in cs if c["valid"]] for m in metrics} for a, cs in by.items()}
+    arms = {a: {"cells": len(cs), "valid": sum(c["valid"] for c in cs),
+                "metrics": {m["name"]: arm_stats(got[a][m["name"]], m) for m in metrics}} for a, cs in by.items()}
+    tests = {}
+    for m in metrics:  # p at 6 places: the nearest p to 0.05 that is not 0.05 lies over 3e-6 away, so the cut holds
+        name, sign = m["name"], 1 if m["better"] == "higher" else -1
+        o, w = ([x for x in got[a][name] if x is not None] for a in (old, new))
+        mo, mn = arms[old]["metrics"][name]["mean"], arms[new]["metrics"][name]["mean"]
+        t = tests[name] = {"role": m["role"], "better": m["better"], "old": mo, "new": mn,
+                           "p_better": round(perm_p(o, w, sign), 6), "p_worse": round(perm_p(o, w, -sign), 6)}
+        if m["role"] == "guard":
+            t["broken"] = t["p_worse"] <= ALPHA and sign * (mo - mn) > m.get("tolerance", 0.1) * abs(mo)
+    control = next((a["name"] for a in spec["arms"] if not a["brief"]), None)
+    gated = [m["name"] for m in metrics if m["role"] == "target" and "pass" in m]
+    passes = all(arms[control]["metrics"][g]["pass_rate"] >= GATE for g in gated) if control and gated else None
+    targets = [tests[m["name"]] for m in metrics if m["role"] == "target"]
+    verdict = "TOO FEW" if min(arms[old]["valid"], arms[new]["valid"]) < 3 else "NOTHING TO FIX" if passes else \
+        "ADOPT" if any(t["p_better"] <= ALPHA for t in targets) and not any(t["p_worse"] <= ALPHA for t in targets) \
+        and not any(t.get("broken") for t in tests.values()) else "KEEP OLD"
+    changed, lost = tree_hash(run / "fixture") != state["fixture_hash"], [c for c in cells if not cells[c]["valid"]]
+    flags = (["fixture changed"] if changed else []) + [f"spread {x} on {a} {n}" for a in (old, new) for n, st in
+                                                        arms[a]["metrics"].items() if (x := st["spread"] or 0) > SPREAD]
+    s = {"name": spec["name"], "verdict": verdict, "control": control, "control_passes": passes, "cells": cells,
+         "main": next(m["name"] for m in metrics if m["role"] == "target"), "compare": [old, new], "arms": arms,
+         "fixture_changed": changed, "tests": tests, "valid": len(cells) - len(lost),
+         "flags": flags + [f"{len(lost)} cells lost: {', '.join(lost)}"] * bool(lost)}
+    s["line"] = status_line(s)
+    (run / "scores.json").write_bytes((json.dumps(s, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode())
+    (run / "eval.md").write_bytes(report(s).encode("utf-8"))
+    return 0, {"ok": True, **{k: s[k] for k in ("verdict", "line", "flags", "valid")}, "cells": len(cells)}
+
+def report(s: dict) -> str:  # eval.md: the line, the verdict, the flags and a row per metric and arm
+    row = lambda *xs: "| " + " | ".join("-" if x is None else str(x) for x in xs) + " |"  # noqa: E731
+    out = [f"# {s['name']}", "", s["line"], "", f"Flags: {'; '.join(s['flags']) or 'none'}.", "",
+           row("metric", "arm", "n", "mean", "stdev", "spread", "pass rate", "p better", "p worse", "broken")]
+    out += ["|---" * 10 + "|"] + [row(n, a, *(st[k] for k in ("n", "mean", "stdev", "spread")), st.get("pass_rate"),
+                *((t["p_better"], t["p_worse"], t.get("broken")) if a == s["compare"][1] else ("", "", "")))
+            for n, t in s["tests"].items() for a, x in s["arms"].items() for st in [x["metrics"][n]]]
+    return "\n".join(out) + "\n"
+
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a legacy code page
     parser = Parser(prog="vafer_eval.py", description="Run briefs of one stage side by side on a frozen fixture.")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name, places in (("prep", ("spec", "run")),):
-        p = sub.add_parser(name)
-        for place in places:
+    for name, places in (("prep", ("spec", "run")), ("score", ("run",))):
+        for place, p in zip(places, itertools.repeat(sub.add_parser(name))):
             p.add_argument(place, type=Path)
     try:
         a = parser.parse_args(argv)
-        code, out = {"prep": lambda: cmd_prep(a.spec, a.run)}[a.cmd]()
+        code, out = {"prep": lambda: cmd_prep(a.spec, a.run), "score": lambda: cmd_score(a.run.resolve())}[a.cmd]()
     except Refuse as exc:
         code, out = 2, {"ok": False, "error": str(exc), **({"errors": exc.errors} if exc.errors else {})}
     print(json.dumps(out, ensure_ascii=False))
