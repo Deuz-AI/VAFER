@@ -88,7 +88,15 @@ class SkillHygieneTest(unittest.TestCase):
         self.assertIn("80%", gate)
         self.assertIn("control", gate.split("80%", 1)[1])  # the new brief does not beat the control
         self.assertIn("p ≤ 0.05", gate)
-        self.assertIn("10 hücre + 10 jüri · 21 ajan · low/medium · ~3 dk · ~1,3 M token", body)
+        self.assertIn("16 hücre + 16 jüri · 33 ajan · low/medium · ~3 dk · ~2 M token", body)
+
+    def test_skill_says_8_reps_for_a_judge_metric_and_too_few_covers_the_undecided_case(self):
+        body = split_skill()[1]
+        self.assertIn("8 reps", body)
+        self.assertNotIn("under 5 reps never reach", body)
+        few = next(line for line in body.splitlines() if line.startswith("- `TOO FEW`"))
+        self.assertIn("lost none", few)
+        self.assertIn("p ≤ 0.05", few)
 
     def test_script_budget_and_stdlib_only(self):
         source = SCRIPT.read_text(encoding="utf-8")

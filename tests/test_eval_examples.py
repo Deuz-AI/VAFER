@@ -52,7 +52,7 @@ class ExampleSpecTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_both_example_specs_pass_prep_with_no_errors_or_warnings(self):
-        for example, cells in ((TIES, 15), (EDITOR, 10)):
+        for example, cells in ((TIES, 15), (EDITOR, 16)):
             with self.subTest(example.name):
                 code, out = run_main("prep", example / "spec.json", self.tmp / example.name)
                 self.assertEqual(code, 0, out)
@@ -84,7 +84,7 @@ class ExampleSpecTest(unittest.TestCase):
 
     def test_editor_readability_spec(self):
         spec = json.loads((EDITOR / "spec.json").read_text(encoding="utf-8"))
-        self.assertEqual((spec["compare"], spec["reps"], spec["outputs"]), (["asis", "editor"], 5, ["section.md"]))
+        self.assertEqual((spec["compare"], spec["reps"], spec["outputs"]), (["asis", "editor"], 8, ["section.md"]))
         self.assertEqual(sorted(a["name"] for a in spec["arms"]), ["asis", "editor"])
         by = {m["name"]: m for m in spec["metrics"]}
         self.assertEqual((by["readability"]["kind"], by["readability"]["role"]), ("judge", "target"))
@@ -96,6 +96,13 @@ class ExampleSpecTest(unittest.TestCase):
         self.assertTrue((REPOSITORY / "skills" / "research" / "scripts" / "vafer_check.py").is_file())
         self.assertNotIn("{RUN}", (EDITOR / "briefs" / "asis.md").read_text(encoding="utf-8"))
         self.assertIn("4 of 5", spec["about"])
+        self.assertIn("lost none", spec["about"])
+        self.assertIn("8 reps", spec["about"])
+
+    def test_editor_readability_preps_16_cells_and_33_agents(self):
+        code, out = run_main("prep", EDITOR / "spec.json", self.tmp / "run")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["cells"], out["est_agents"], out["warnings"]), (16, 33, []))
 
 
 class EditorTaskTest(unittest.TestCase):
@@ -171,7 +178,7 @@ class EditorRunTest(unittest.TestCase):
             stamp(cell)
         code, out = run_main("pairs", run)
         self.assertEqual(code, 0, out)
-        self.assertEqual((out["pairs"], len(out["judges"])), (5, 10))
+        self.assertEqual((out["pairs"], len(out["judges"])), (8, 16))
         for folder in sorted((run / "judges").iterdir()):
             a = (folder / "A.md").read_text(encoding="utf-8")
             prefer = "B" if a == original else "A"  # the judge prefers the edited text, in either order
@@ -185,14 +192,14 @@ class EditorRunTest(unittest.TestCase):
     def test_a_rephrase_that_keeps_every_figure_is_adopted(self):
         out, scores = self.run_example()
         self.assertEqual(out["verdict"], "ADOPT", out)
-        self.assertEqual(out["valid"], 10)
+        self.assertEqual(out["valid"], 16)
         t = scores["tests"]["readability"]
-        self.assertEqual((t["pairs"], t["wins_new"], t["wins_old"], t["inconsistent"]), (5, 5, 0, 0))
-        self.assertAlmostEqual(t["p_new"], 1 / 32, places=6)
+        self.assertEqual((t["pairs"], t["wins_new"], t["wins_old"], t["inconsistent"]), (8, 8, 0, 0))
+        self.assertAlmostEqual(t["p_new"], 1 / 256, places=6)
         self.assertEqual((scores["tests"]["facts"]["old"], scores["tests"]["facts"]["new"]), (0, 0))
         self.assertFalse(scores["tests"]["facts"]["broken"])
         self.assertFalse(scores["tests"]["words"]["broken"])
-        self.assertIn("readability 5–0", out["line"])
+        self.assertIn("readability 8–0", out["line"])
         self.assertNotIn("broken", out["line"])
 
     def test_a_changed_figure_breaks_the_facts_guard(self):
