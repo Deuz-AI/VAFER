@@ -1,7 +1,7 @@
 export const meta = {
   name: 'vafer-brainstorm',
   description: 'Brainstorm: ideators work alone from different angles, builders combine, three judges score, the best ideas become cards',
-  whenToUse: 'Started by the vafer-brainstorm skill, which passes the topic, goal, context and run folder as args.',
+  whenToUse: 'Started by the vafer:brainstorm skill, which passes the topic, goal, context and run folder as args.',
   phases: [
     { title: 'Diverge', detail: 'ideators work alone, each from a different angle' },
     { title: 'Build', detail: 'builders combine and stretch what is on the table' },
@@ -61,13 +61,15 @@ const IDEA = { title: str('at most 8 words'), pitch: str('one or two sentences: 
 const IDEAS = obj(['ideas'], { ideas: list(obj(['title', 'pitch'], IDEA)) })
 const BUILT = obj(['ideas'], { ideas: list(obj(['title', 'pitch'], { ...IDEA, builds_on: list({ type: 'integer' }, 'numbers of the ideas it builds on') })) })
 const THEMES = obj(['themes'], {
-  themes: list(obj(['name', 'ideas'], { name: str('theme name'), ideas: list(obj(['title', 'pitch', 'from'], { ...IDEA, from: list({ type: 'integer' }, 'numbers of the raw ideas merged into this one') })) })),
+  themes: list(obj(['name', 'groups'], { name: str('theme name'), groups: list(obj(['from'], { from: list({ type: 'integer' }, 'numbers of the raw ideas in this idea'), title: str('only for a merged group: the clearest title, at most 8 words') })) })),
 })
 const SCORES = obj(['scores'], {
   scores: list(obj(['id', 'score'], { id: { type: 'integer' }, score: { type: 'integer', description: '1 to 5' }, why: str('at most 12 words, only for a 5 or a 1') })),
+  top: list({ type: 'integer' }, 'the ids of your 8 best ideas, best first'),
 })
 const LINE = list(obj(['title', 'line'], { title: str(), line: str('one sentence for a chat reply') }))
-const WRITE = obj(['summary', 'picks'], { summary: str('two sentences: where the strongest ideas cluster and what that suggests'), picks: LINE, bold: LINE })
+const written = obj(['ideas', 'themes'], { ideas: { type: 'integer' }, themes: { type: 'integer' } })
+const WRITE = obj(['summary', 'picks', 'written'], { summary: str('two sentences: where the strongest ideas cluster and what that suggests'), picks: LINE, bold: LINE, written })
 
 const numbered = (pool) => pool.map((x, i) => `${i + 1}. ${x.title} — ${x.pitch}`).join('\n')
 const ideaBrief = (lens) => `You are one of several people brainstorming on the same topic, each from a different angle. You work alone: nobody sees your list until everyone has finished, so do not hold back and do not judge your ideas yet.
@@ -94,17 +96,17 @@ Give ${D.built} new ideas in ${lang}, each clearly different from anything on th
 const curateBrief = (pool) => `Below are ${pool.length} raw ideas from a brainstorm, numbered. Tidy the list without judging it.
 ${frame}
 
-- Merge duplicates and near-duplicates into one idea, with the clearest title and the sharper pitch. Two ideas that would be built differently are not duplicates.
-- Keep every other idea. Drop nothing because it looks weak or odd.
-- Group the ideas into 4 to 8 themes, named in ${lang}.
-For each idea that remains, return its title, its pitch and the numbers of the raw ideas it came from. Every raw number appears exactly once. No tools are needed.
+- Put duplicates and near-duplicates in one group. Two ideas that would be built differently are not duplicates.
+- Keep every other idea as a group of one. Drop nothing because it looks weak or odd.
+- Sort the groups into 4 to 8 themes, named in ${lang}.
+Return the groups by theme as raw numbers only; the ideas keep their own words. Give a title only to a group that merges two or more ideas. Every raw number appears exactly once. No tools are needed.
 
 ${numbered(pool)}`
 
 const judgeBrief = (c, ideas) => `Score the ideas of a brainstorm on one criterion only: ${c.name}. ${c.question} Other judges cover the other criteria, so ignore them.
 ${frame}
 
-Give every idea a whole number from 1 to 5: 5 is outstanding, 3 is average for this list, 1 is poor. Use the whole scale; a list where everything gets 4 tells nobody anything. For a 5 or a 1, add a reason of at most 12 words. No tools are needed.
+Give every idea a whole number from 1 to 5: 5 is outstanding, 3 is average for this list, 1 is poor. Use the whole scale; a list where everything gets 4 tells nobody anything. For a 5 or a 1, add a reason of at most 12 words. Then list the ids of your 8 best ideas on this criterion, best first. No tools are needed.
 
 ${ideas.map((x) => `${x.id}. ${x.title} — ${x.pitch}`).join('\n')}`
 
@@ -127,7 +129,7 @@ Write ${run}/brainstorm.md with your file tool (UTF-8):
 - "## ${H.all}": every idea by theme, one line each: title — pitch (total).
 - "## ${H.next}": two to four questions whose answers would decide between the top picks.${turkish ? '' : ` Translate the four headings when the language is not English.`}
 Develop the ideas given and add no new ones. Use plain words and no hype, and leave out how the list was made.
-Reply through the structured output: a two-sentence summary, then each top pick and each bold bet with its title and one sentence for a chat reply.`
+Reply through the structured output: a two-sentence summary, each top pick and each bold bet with its title and one sentence for a chat reply, and how many idea lines and theme names you wrote under "## ${H.all}".`
 
 let agents = 0
 const ask = async (prompt, opts) => {
@@ -145,7 +147,7 @@ phase('Diverge')
 log(`Depth ${depth}: ${lenses.length} ideators${D.builders ? `, ${D.builders} builders` : ''}, 3 judges`)
 const first = await parallel(lenses.map((l) => () => ask(ideaBrief(l), { label: 'idea:' + l.id, phase: 'Diverge', schema: IDEAS, effort: 'medium' })))
 const pool = first.flatMap(clean)
-if (first.filter(Boolean).length < Math.min(2, lenses.length) || !pool.length) return { ok: false, error: 'too few ideators returned ideas', agents }
+if (first.filter(Boolean).length < Math.min(2, lenses.length) || !pool.length) return { ok: false, error: 'too few ideators returned ideas', ideas: pool, agents }
 
 if (D.builders) {
   phase('Build')
@@ -156,25 +158,27 @@ log(`${pool.length} raw ideas on the table`)
 
 phase('Converge')
 const curated = await ask(curateBrief(pool), { label: 'curate', phase: 'Converge', schema: THEMES, effort: 'medium' })
+// the script rebuilds each idea from its raw entries; a raw number counts at its first place only
 const seen = new Set()
+const repeats = new Set() // raw numbers placed in more than one group; a number repeated inside one group is read once
+const take = (n) => (!pool[n - 1] ? false : seen.has(n) ? (repeats.add(n), false) : seen.add(n))
+const rebuild = (g) => {
+  const raw = [...new Set((Array.isArray(g && g.from) ? g.from : []).map(Number))].filter(take).map((n) => pool[n - 1])
+  return raw.length ? { title: String(g.title || raw[0].title).trim(), pitch: raw.reduce((p, x) => (x.pitch.length > p.length ? x.pitch : p), '') } : null
+}
 const themes = ((curated && curated.themes) || [])
-  .map((t) => ({
-    name: String(t.name || H.other),
-    ideas: (t.ideas || []).filter((x) => x && x.title && x.pitch).map((x) => {
-      ;(x.from || []).forEach((n) => seen.add(n))
-      return { title: String(x.title).trim(), pitch: String(x.pitch).trim() }
-    }),
-  }))
+  .map((t) => ({ name: String(t.name || H.other), ideas: (t.groups || []).map(rebuild).filter(Boolean) }))
   .filter((t) => t.ideas.length)
+if (repeats.size) log(`${repeats.size} raw number${repeats.size > 1 ? 's' : ''} appeared in more than one group; each was kept at its first place`)
 // nothing is lost: a raw idea the curator did not account for goes back in as it was
 const stray = pool.filter((_, i) => !seen.has(i + 1))
 if (stray.length) {
-  if (curated) log(`${stray.length} raw ideas were not accounted for by the curator and were kept as they were`)
-  else log('The curator did not finish; the raw ideas are used without merging')
-  themes.push({ name: H.other, ideas: stray })
+  log(curated ? `${stray.length} raw ideas were not accounted for by the curator and were kept as they were` : 'The curator did not finish; the raw ideas are used without merging')
+  const other = themes.find((t) => t.name.trim().toLowerCase() === H.other.toLowerCase()) // the curator may have named a theme "Other" itself
+  other ? other.ideas.push(...stray) : themes.push({ name: H.other, ideas: stray })
 }
 let next = 0
-themes.forEach((t) => t.ideas.forEach((x) => Object.assign(x, { id: (next += 1), theme: t.name, s: {}, why: [] })))
+themes.forEach((t) => t.ideas.forEach((x) => Object.assign(x, { id: (next += 1), theme: t.name, s: {}, why: [], borda: 0 })))
 const ideas = themes.flatMap((t) => t.ideas)
 
 const rotate = (list, by) => list.slice(by).concat(list.slice(0, by)) // each judge reads the list from a different place
@@ -189,24 +193,28 @@ CRITERIA.forEach((c, i) => {
     x.s[c.key] = Math.max(1, Math.min(5, Math.round(row.score) || 3))
     if (row.why) x.why.push(`${c.name}: ${row.why}`)
   })
+  // a judge's top list breaks ties in the total: 8 points for its first idea down to 1 for its eighth
+  ;[...new Set((Array.isArray(judged[i] && judged[i].top) ? judged[i].top : []).map(Number))].slice(0, 8).forEach((id, k) => byId.has(id) && (byId.get(id).borda += 8 - k))
   ideas.forEach((x) => (x.s[c.key] = x.s[c.key] || 3)) // an idea a judge skipped gets the middle score
 })
 const counts = { raw: pool.length, ideas: ideas.length, themes: themes.length }
-if (!judged.some(Boolean)) {
-  return { ok: false, error: 'no judge returned scores; the ideas are unranked', ideas: ideas.slice(0, 40).map((x) => `${x.title} — ${x.pitch}`), counts, agents }
-}
+const listed = (x) => ({ title: x.title, pitch: x.pitch, theme: x.theme, total: x.total })
+if (!judged.some(Boolean)) return { ok: false, error: 'no judge returned scores; the ideas are unranked', ideas: ideas.map(listed), counts, agents }
 ideas.forEach((x) => (x.total = CRITERIA.reduce((n, c) => n + x.s[c.key], 0)))
-const ranked = [...ideas].sort((a, b) => b.total - a.total || b.s.value - a.s.value || b.s.novelty - a.s.novelty || a.id - b.id)
-const picks = ranked.slice(0, D.picks)
-const bold = ranked
-  .slice(D.picks)
-  .filter((x) => x.s.novelty >= 4)
-  .sort((a, b) => b.s.novelty - a.s.novelty || b.s.value - a.s.value || a.id - b.id)
-  .slice(0, D.bold)
+const ranked = [...ideas].sort((a, b) => b.total - a.total || b.borda - a.borda || b.s.value - a.s.value || b.s.novelty - a.s.novelty || a.id - b.id)
+// at most half the slots (at least one) go to one theme; when the themes run out, the rest fill in rank order
+const spread = (list, n, per = {}) => {
+  const first = list.filter((x) => (per[x.theme] = (per[x.theme] || 0) + 1) <= Math.max(1, Math.floor(n / 2))).slice(0, n)
+  return first.concat(list.filter((x) => !first.includes(x)).slice(0, n - first.length)).sort((a, b) => list.indexOf(a) - list.indexOf(b))
+}
+const picks = spread(ranked, D.picks)
+const bold = spread(ranked.filter((x) => !picks.includes(x) && x.s.novelty >= 4).sort((a, b) => b.s.novelty - a.s.novelty || b.s.value - a.s.value || a.id - b.id), D.bold)
 themes.forEach((t) => t.ideas.sort((a, b) => b.total - a.total || a.id - b.id))
 
 phase('Write')
 const w = await ask(writeBrief(picks, bold, themes), { label: 'write', phase: 'Write', schema: WRITE, effort: 'medium' })
 const plain = (xs) => xs.map((x) => ({ title: x.title, line: x.pitch }))
-if (!w) return { ok: false, error: 'the writer did not finish; the ranked ideas are below', picks: plain(picks), bold: plain(bold), counts, agents }
-return { ok: true, file: run + '/brainstorm.md', summary: w.summary, picks: w.picks, bold: w.bold || [], counts, depth, agents }
+if (!w) return { ok: false, error: 'the writer did not finish; the ranked ideas are below', picks: plain(picks), bold: plain(bold), ideas: ranked.map(listed), counts, agents }
+const wrote = w.written || {} // the writer's own count of the "All ideas" list, compared here with the run's
+const warning = wrote.ideas === counts.ideas && wrote.themes === counts.themes ? null : `brainstorm.md lists ${wrote.ideas} ideas in ${wrote.themes} themes; the run has ${counts.ideas} in ${counts.themes}`
+return { ok: true, file: run + '/brainstorm.md', summary: w.summary, picks: w.picks, bold: w.bold || [], counts, depth, agents, ...(warning ? { warning } : {}) }

@@ -1,4 +1,4 @@
-// Runs skills/vafer-deep-research/workflows/deep-research.js offline with stubbed agents.
+// Runs skills/deep-research/workflows/deep-research.js offline with stubbed agents.
 // Usage: node workflow_harness.js <script> <scenario json>; prints {result, calls, logs} as JSON.
 const fs = require('fs')
 
@@ -33,6 +33,7 @@ async function agent(prompt, opts = {}) {
       opens: 4,
     }
   }
+  if (kind === 'edit') return { kept: !(scenario.restored || []).includes(opts.label) }
   if (kind === 'critic') return { gaps: Array.from({ length: scenario.gaps === undefined ? 2 : scenario.gaps }, (_, i) => ({ ...section('gap' + (i + 1)), why: 'missing' })) }
   if (kind === 'write') return scenario.write === null ? null : { answer: 'The answer.', check: '9 of 10 figures matched', words: 1000, sources: 12, flags_open: 0 }
   throw new Error('unexpected label ' + opts.label)

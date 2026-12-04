@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""vafer_check: snapshot cited pages and check a vafer-research report against them.
+"""vafer_check: snapshot cited pages and check a vafer:research report against them.
 
 Usage:
   python scripts/vafer_check.py fetch <run> <url> [<url> ...]
@@ -25,8 +25,10 @@ urlopen = urllib.request.urlopen  # tests monkeypatch this
 BOMS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 URL_RX = re.compile(r"https?://[^\s<>()\[\]\"“”'«»]+|file:///[^\s<>()\[\]\"“”'«»]+")
 CITE = re.compile(r"\[(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–—]\s*\d+)?)*)\]")
-NUM = re.compile(r"(?<![\w.,])(?P<neg>[-−](?=\d))?"
+CJK = "\u1100-\u11ff\u2e80-\u2fdf\u3040-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f"
+NUM = re.compile(r"(?:(?<![\w.,])|(?<=[" + CJK + r"]))(?P<neg>[-−](?=\d))?"  # CJK, kana, Hangul do not block
                  r"(?P<n>\d{1,3}(?:[.,\u00a0\u202f\u2009 ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?!\d)")
+DOT_DATE = re.compile(r"(?<![\d.,])(\d{1,2})\.(\d{1,2})\.((?:18|19|20)\d\d)(?!\d)")  # 15.07.2025, source side
 OPS = re.compile(r"[×*·/÷+−]|(?<![^\W\d_])x(?![^\W\d_])|(?<!\S)-(?!\S)")
 OPMAP = {"×": "*", "*": "*", "·": "*", "x": "*", "/": "/", "÷": "/", "+": "+", "−": "-", "-": "-"}
 QUOTE_RX = re.compile(r'"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»|„([^“”\n]+)[“”]')
@@ -477,7 +479,8 @@ class Checker:
     def pool(self, url: str) -> list:
         key = norm_url(url)
         if key not in self._pool:
-            self._pool[key] = [c for t in self.texts([url]) for n in numbers(t) for c in n.cands]
+            self._pool[key] = [c for t in self.texts([url]) for n in numbers(t) for c in n.cands] + [
+                (Decimal(g), 0) for t in self.texts([url]) for m in DOT_DATE.finditer(t) for g in m.groups()]
         return self._pool[key]
     def flag(self, kind, sentence, urls, detail):
         self.flags.append({"kind": kind, "excerpt": excerpt(sentence), "urls": list(dict.fromkeys(urls)),
@@ -668,7 +671,7 @@ def diff(old_text: str, new_text: str) -> list:
 def main(argv=None) -> int:
     setup_console()
     parser = argparse.ArgumentParser(prog="python scripts/vafer_check.py",
-                                     description="Snapshot pages and check a vafer-research report.")
+                                     description="Snapshot pages and check a vafer:research report.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     fetch_p = sub.add_parser("fetch", help="download pages into <run>/pages")
     fetch_p.add_argument("run", type=Path)

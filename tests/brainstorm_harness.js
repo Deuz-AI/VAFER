@@ -1,4 +1,4 @@
-// Runs skills/vafer-brainstorm/workflows/brainstorm.js offline with stubbed agents.
+// Runs skills/brainstorm/workflows/brainstorm.js offline with stubbed agents.
 // Usage: node brainstorm_harness.js <script> <scenario json>; prints {result, calls, logs} as JSON.
 const fs = require('fs')
 
@@ -16,21 +16,34 @@ async function agent(prompt, opts = {}) {
     return { ideas: Array.from({ length: perAgent }, (_, i) => ({ title: `${kind} ${who}.${i + 1}`, pitch: `pitch of ${kind} ${who}.${i + 1}` })) }
   }
   if (kind === 'curate') {
-    // the pool is numbered in the prompt; merge the pairs the scenario names and leave out the ones it drops
-    const raw = [...prompt.matchAll(/^(\d+)\. (.+?) — (.+)$/gm)].map((m) => ({ n: Number(m[1]), title: m[2], pitch: m[3] }))
+    // the pool is numbered in the prompt; merge the pairs the scenario names (renamed "merged <n>"), leave out the dropped
+    // ones, put the numbers in "twice" into a second group as well, add the "extra" groups as given and rename themes by "names"
+    const raw = [...prompt.matchAll(/^(\d+)\. (.+?) — (.+)$/gm)].map((m) => ({ n: Number(m[1]) }))
     const merged = new Map((scenario.merge || []).map(([keep, gone]) => [gone, keep]))
     const dropped = new Set(scenario.drop || [])
     const kept = raw.filter((x) => !merged.has(x.n) && !dropped.has(x.n))
-    const ideas = kept.map((x) => ({ title: x.title, pitch: x.pitch, from: [x.n, ...[...merged].filter(([, keep]) => keep === x.n).map(([gone]) => gone)] }))
-    const half = Math.ceil(ideas.length / 2)
-    return { themes: [{ name: 'Theme A', ideas: ideas.slice(0, half) }, { name: 'Theme B', ideas: ideas.slice(half) }] }
+    const groups = kept.map((x) => {
+      const from = [x.n, ...[...merged].filter(([, keep]) => keep === x.n).map(([gone]) => gone)]
+      return from.length > 1 ? { from, title: `merged ${x.n}` } : { from }
+    })
+    const size = Math.ceil(groups.length / (scenario.split || 2))
+    const names = scenario.names || []
+    const themes = ['A', 'B', 'C', 'D'].slice(0, scenario.split || 2).map((t, i) => ({ name: names[i] || 'Theme ' + t, groups: groups.slice(i * size, (i + 1) * size) }))
+    themes[1].groups.push(...(scenario.twice || []).map((n) => ({ from: [n] })), ...(scenario.extra || []).map((from) => ({ from })))
+    return { themes }
   }
   if (kind === 'judge') {
     const ids = [...prompt.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]))
     const table = (scenario.scores || {})[who] || {}
-    return { scores: ids.filter((id) => !(scenario.skip || []).includes(id)).map((id) => ({ id, score: table[id] || 3, why: table[id] === 5 ? 'strong' : undefined })), order: ids }
+    const scores = ids.filter((id) => !(scenario.skip || []).includes(id)).map((id) => ({ id, score: table[id] || 3, why: table[id] === 5 ? 'strong' : undefined }))
+    return (scenario.top || {})[who] ? { scores, top: scenario.top[who] } : { scores }
   }
-  if (kind === 'write') return { summary: 'Summary.', picks: [{ title: 'P', line: 'L' }], bold: [] }
+  if (kind === 'write') {
+    // report what a faithful writer would have written under "All ideas", unless the scenario says otherwise
+    const all = prompt.split('with the total out of 15:\n')[1].split('\n\nWrite ')[0].split('\n')
+    const written = scenario.written || { ideas: all.filter((l) => l.startsWith('- ')).length, themes: all.filter((l) => !l.startsWith('- ')).length }
+    return { summary: 'Summary.', picks: [{ title: 'P', line: 'L' }], bold: [], written }
+  }
   throw new Error('unexpected label ' + opts.label)
 }
 const parallel = (thunks) => Promise.all(thunks.map((t) => t().catch(() => null)))
