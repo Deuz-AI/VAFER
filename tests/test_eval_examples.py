@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import json
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -92,8 +94,57 @@ class ExampleSpecTest(unittest.TestCase):
         self.assertEqual((EDITOR / "fixture" / "style.md").read_bytes(),
                          (REPOSITORY / "skills" / "research" / "references" / "style.md").read_bytes())
         self.assertTrue((REPOSITORY / "skills" / "research" / "scripts" / "vafer_check.py").is_file())
-        for brief in ("asis", "editor"):
-            self.assertNotIn("{RUN}", (EDITOR / "briefs" / f"{brief}.md").read_text(encoding="utf-8"))
+        self.assertNotIn("{RUN}", (EDITOR / "briefs" / "asis.md").read_text(encoding="utf-8"))
+        self.assertIn("4 of 5", spec["about"])
+
+
+class EditorTaskTest(unittest.TestCase):
+    """The prepared TASK.md of the editor arm holds the editor's own backup and diff steps, with real paths."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="vafer-bench-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.run_dir = self.tmp / "run"
+        code, out = run_main("prep", EDITOR / "spec.json", self.run_dir)
+        self.assertEqual(code, 0, out)
+        cells = ve.load_cells(self.run_dir)["cells"]
+        self.editor = next(c for c, i in cells.items() if i["arm"] == "editor")
+        self.asis = next(c for c, i in cells.items() if i["arm"] == "asis")
+
+    def task(self, cid):
+        return (self.run_dir / "cells" / cid / "TASK.md").read_text(encoding="utf-8")
+
+    def diff_line(self, text):
+        line = next((ln for ln in text.splitlines() if "DIFF =" in ln), None)
+        self.assertIsNotNone(line, text)
+        return line.split("DIFF =", 1)[1].strip()
+
+    def test_the_editor_task_names_its_own_cell_and_a_clean_check_path(self):
+        text = self.task(self.editor)
+        cell = (self.run_dir / "cells" / self.editor).as_posix()
+        self.assertIn(f"{cell}/orig.md", text)
+        self.assertIn(f"{cell}/section.md", text)
+        self.assertNotRegex(text, r"\{(RUN|PYTHON|SPEC|FIXTURE)\}")
+        paths = [p for p in re.findall(r'"([^"]+)"', text) if p.endswith("vafer_check.py")]
+        self.assertTrue(paths, text)
+        for path in paths:
+            self.assertTrue(path.endswith("skills/research/scripts/vafer_check.py"), path)
+            self.assertNotIn("..", path)
+            self.assertNotIn("eval", Path(path).parts)
+            self.assertTrue(Path(path).is_file(), path)
+
+    def test_the_asis_task_holds_no_diff_step(self):
+        text = self.task(self.asis)
+        self.assertNotIn("DIFF", text)
+        self.assertNotIn("vafer_check", text)
+
+    def test_the_diff_command_runs_and_passes_on_an_unchanged_section(self):
+        cell = self.run_dir / "cells" / self.editor
+        shutil.copyfile(cell / "section.md", cell / "orig.md")
+        command = self.diff_line(self.task(self.editor))
+        args = [a.strip('"') for a in shlex.split(command, posix=False)]  # posix=False keeps Windows backslashes
+        done = subprocess.run(args, capture_output=True, cwd=self.tmp, timeout=60)
+        self.assertEqual(done.returncode, 0, (command, done.stdout, done.stderr))
 
 
 class EditorRunTest(unittest.TestCase):

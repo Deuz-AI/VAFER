@@ -1,6 +1,6 @@
 {
  "name": "editor readability",
- "about": "Does the deep-research section editor make a section read better without losing facts? section.md is a real section draft before editing (s3.orig.md of a 2026-12-04 vafer:deep-research run on the EU AI Act); style.md is a copy of skills/research/references/style.md. asis leaves the section as it is; editor.md is editBrief from skills/deep-research/workflows/deep-research.js, copied by hand with STYLE written out and the paths pointed at the cell, and without its backup step (1) and its diff step (3), which the facts guard replaces.",
+ "about": "Does the deep-research section editor make a section read better without losing facts? section.md is a real section draft before editing (s3.orig.md of a 2026-12-04 vafer:deep-research run on the EU AI Act); style.md is a copy of skills/research/references/style.md. asis leaves the section as it is; editor.md is editBrief from skills/deep-research/workflows/deep-research.js, copied by hand with STYLE written out and the paths pointed at the cell, with its own steps: the backup to orig.md (1), the rewrite (2) and the diff by vafer_check.py (3). The facts guard checks the same thing from outside, on the finished section. In the 0.2 live run the brief left out the diff step, and 4 of 5 edits detached a citation from its sentence.",
  "fixture": "fixture",
  "task": "The folder {RUN} holds section.md, one section of a research report in Turkish, and style.md, the report's house style. Work only inside {RUN}.",
  "arms": [
