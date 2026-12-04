@@ -4,18 +4,21 @@
 Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 refused or bad input
 (then the object is {"ok": false, "error": "..."}; a bad spec adds errors: [{name, detail}], one per problem).
   prep <spec> <run>  -> {ok, args, cells, est_agents, est_minutes, est_tokens, warnings}. args is what the Workflow
-      call takes: {run, python, web, cells: [{id, effort, model}], judge}, model null when the arm names none, judge
-      true and present only when the spec has a judge metric; cells is the count; est_agents = cells, plus the runner
-      and 2 judge folders per rep per judge metric (retries come on top); est_tokens is rough: 55,000 per cell plus
-      100,000 per judge folder, the figures of one measured run (15 cells, about 820k tokens). warnings: a judge
-      metric with fewer than 5 reps, as fewer than 5 pairs never reach p <= 0.05. Error names: missing-field,
-      unknown-metric-kind, too-few-arms, too-many-arms, too-many-cells, missing-brief, missing-fixture,
-      fixture-too-large, bad-value.
+      call takes: {run, python, script, web, cells: [{id, effort, model}], judge}, script the absolute path of this
+      file, model null when the arm names none, judge true and present only when the spec has a judge metric; cells
+      is the count; est_agents = cells, plus the runner and 2 judge folders per rep per judge metric (retries come on
+      top); est_tokens = 60,000 per agent, measured (881k for 15 agents, 1,233k for 21); est_minutes = the highest
+      arm effort (low 1, medium 2, high 4), plus 3 for web, plus the highest judge effort, which covers the runner.
+      Measured: low cells (23 s for 15) and medium judges (53 s for 10 low cells and 10 judges); the medium and high
+      figures for cells are guesses. warnings: a judge metric with fewer than 5 reps, as fewer than 5 pairs never
+      reach p <= 0.05. Error names: missing-field, unknown-metric-kind, too-few-arms, too-many-arms, too-many-cells,
+      missing-brief, missing-fixture, fixture-too-large, bad-value.
       Copies the fixture to <run>/fixture/ (the clean copy) and to <run>/cells/c01 .. cNN, the arm of each cell
       drawn by a shuffle seeded from the spec file's hash. Writes <run>/cells.json {spec_file, spec_hash,
       fixture_hash, spec: the checked spec with absolute paths, cells: {c01: {arm, rep, task}}}, the helper
-      <run>/mark.py and in every cell a TASK.md: the brief text, a blank line and the task line with {RUN} set to
-      the cell path, or the task line alone for the control. Refuses a run whose cells were started.
+      <run>/mark.py and in every cell a TASK.md: the brief text, a blank line and the task line, or the task line
+      alone for the control; in both {RUN} becomes the cell path, {PYTHON} and {SPEC} as for cmd below, and a path
+      after {SPEC} is normalised (no ..). Refuses a run whose cells were started.
   pairs <run>  -> {ok, judges: [{id, effort, model}], pairs}, run after the cells. Pairs the valid cells of the two
       compared arms in rep order and, per pair and judge metric, makes two folders <run>/judges/j01 ..: A.md and
       B.md are the two arms' files, swapped in the second, and TASK.md asks the question and wants verdict.json
@@ -27,7 +30,9 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
       text of TASK.md, so the agent needs no separate read. A judge folder gets back A.md, B.md and TASK.md.
   score <run>  -> {ok, verdict, line, flags, valid, cells}. Valid cell: an end mark and every output. scores.json
       {verdict, line, main, flags, cells: {c01: {arm, rep, valid, values}}, arms: {arm: {cells, valid, metrics: {m: {n,
-      mean, stdev, spread, pass_rate?}}}}, tests: {m: {old, new, p_better, p_worse, broken?}}}; eval.md as a table.
+      mean, stdev, spread, pass_rate?}}}}, tests: {m: {old, new, p_better, p_worse, p_vs_control?, broken?}}}; eval.md
+      as a table. p_vs_control (script targets, when there is a control): new against the control, same test.
+      NOTHING TO FIX: the control passes every target in 80% of its cells and no p_vs_control <= 0.05.
       A judge metric's test is {pairs, wins_new, wins_old, ties, inconsistent, p_new, p_old, positions: {first,
       second}, lost}: a pair is a win when both its folders prefer the same arm, inconsistent when they disagree, a
       tie when either says tie; p is the exact one-sided sign test over the wins; a folder with no verdict is lost
@@ -48,14 +53,15 @@ import argparse, collections, contextlib, datetime, hashlib, itertools, json, ma
 import statistics, subprocess, sys, tempfile
 from pathlib import Path
 
-EFFORTS, MINUTES = ("low", "medium", "high"), {"low": 4, "medium": 8, "high": 15}
+EFFORTS, MINUTES = ("low", "medium", "high"), {"low": 1, "medium": 2, "high": 4}  # low measured, the rest guessed
 KINDS = {"words": ("file",), "count": ("file", "regex"), "repeats": ("file",), "json": ("file", "path"),
          "exists": ("file",), "minutes": (), "cmd": ("cmd",), "judge": ("file", "question")}
 NUM_AGGS = {"mean": statistics.fmean, "min": min, "max": max,  # stdev over all the values, not as of a sample
             "stdev": statistics.pstdev, "range": lambda v: max(v) - min(v),
             "mode_share": lambda v: max(collections.Counter(v).values()) / len(v)}
 AGGS, CMD_LIMIT, ALPHA, GATE, SPREAD = ("len", "distinct", *NUM_AGGS), 120, 0.05, 0.8, 0.3
-CELL_TOKENS, JUDGE_TOKENS = 55_000, 100_000  # rough, from one measured run
+AGENT_TOKENS = 60_000  # measured: 881k for 15 agents, 1,233k for 21
+SPEC_PATH = re.compile(r"\{SPEC\}([^\s\"'`<>|),;]*)")  # {SPEC} and the path after it, up to a quote or a space
 REQUIRED = ("name", "fixture", "task", "arms", "outputs", "metrics", "compare")
 MAX_CELLS, MAX_FIXTURE = 24, 50 * 1024 * 1024
 ARM_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -265,8 +271,8 @@ def cmd_prep(spec_path: Path, run: Path):
     for i, (arm, rep) in enumerate(slots, 1):
         cell = run / "cells" / (cid := f"c{i:02d}")
         shutil.copytree(run / "fixture", cell)
-        line = spec["task"].replace("{RUN}", cell.as_posix())
-        task = (f"{texts[arm]}\n\n{line}" if arm in texts else line) + "\n"
+        line, values = spec["task"], places(run, {"spec_file": spec_path}, cell)
+        task = fill((f"{texts[arm]}\n\n{line}" if arm in texts else line) + "\n", values)
         (cell / "TASK.md").write_bytes(task.encode("utf-8"))
         cells[cid] = {"arm": arm, "rep": rep, "task": task}
         args.append({"id": cid, "effort": arms[arm]["effort"], "model": arms[arm]["model"]})
@@ -276,14 +282,15 @@ def cmd_prep(spec_path: Path, run: Path):
     (run / "mark.py").write_bytes(MARK.encode("utf-8"))
     judges = [m for m in spec["metrics"] if m["kind"] == "judge"]
     folders = 2 * spec["reps"] * len(judges)  # at most one pair per rep
-    minutes = max(MINUTES[a["effort"]] for a in spec["arms"]) + (5 if spec["web"] else 0) + max(
-        [MINUTES[m.get("effort", "medium")] + 1 for m in judges], default=0)  # the runner, then the judge wave
+    minutes = max(MINUTES[a["effort"]] for a in spec["arms"]) + 3 * spec["web"] + max(
+        [MINUTES[m.get("effort", "medium")] for m in judges], default=0)  # the judge wave covers the runner
     warn = ["a judge metric needs 5 reps or more: fewer than 5 pairs can never reach p <= 0.05"] * (
         bool(judges) and spec["reps"] < 5)
-    return 0, {"ok": True, "args": {"run": run.as_posix(), "python": sys.executable, "web": spec["web"],
-                                    "cells": args, **({"judge": True} if judges else {})}, "cells": len(cells),
-               "est_agents": len(cells) + (1 + folders if judges else 0), "est_minutes": minutes,
-               "est_tokens": CELL_TOKENS * len(cells) + JUDGE_TOKENS * folders, "warnings": warn}
+    agents = len(cells) + (1 + folders if judges else 0)
+    return 0, {"ok": True, "args": {"run": run.as_posix(), "python": sys.executable, "script": Path(
+        __file__).resolve().as_posix(), "web": spec["web"], "cells": args, **({"judge": True} if judges else {})},
+               "cells": len(cells), "est_agents": agents, "est_minutes": minutes, "est_tokens": AGENT_TOKENS * agents,
+               "warnings": warn}
 
 def valid_cell(cell: Path, outputs) -> bool:  # an end mark and every output
     return bool((load_json(cell / ".mark") or {}).get("end")) and all((cell / o).is_file() for o in outputs)
@@ -342,15 +349,19 @@ def json_value(path: Path, m: dict):  # the value at a dotted path; '*' walks a 
         agg == "len" or "*" in steps else len(one) if isinstance(one, (list, dict)) else \
         float(one) if isinstance(one, (int, float)) else None
 
-def places(run: Path, state: dict) -> dict:  # what {SPEC}, {PYTHON} and {FIXTURE} stand for in a cmd metric
-    exe = sys.executable
-    return {"{SPEC}": Path(state["spec_file"]).resolve().parent.as_posix(),
-            "{PYTHON}": f'"{exe}"' if " " in exe else exe, "{FIXTURE}": (Path(run) / "fixture").resolve().as_posix()}
+def places(run: Path, state: dict, cell=None) -> dict:  # {SPEC}, {PYTHON}, then {RUN} in a task or {FIXTURE} in a cmd
+    exe, last = sys.executable, {"{RUN}": cell} if cell else {"{FIXTURE}": (Path(run) / "fixture").resolve()}
+    return {"{SPEC}": Path(state["spec_file"]).resolve().parent.as_posix(), "{PYTHON}": f'"{exe}"' if " " in exe
+            else exe, **{k: v.as_posix() for k, v in last.items()}}
 
-def cmd_value(cell: Path, m: dict, fill=None):  # the last number it prints, or the exit code with "value": "exit"
-    cmd = str(m["cmd"])
-    for key, value in (fill or {}).items():
-        cmd = cmd.replace(key, value)
+def fill(text: str, values: dict) -> str:  # a path after {SPEC} becomes absolute, with no .. in it
+    text = SPEC_PATH.sub(lambda p: Path(os.path.normpath(values["{SPEC}"] + p[1])).as_posix(), text)
+    for key, value in values.items():
+        text = text.replace(key, value)
+    return text
+
+def cmd_value(cell: Path, m: dict, values=None):  # the last number it prints, or the exit code with "value": "exit"
+    cmd = fill(str(m["cmd"]), values) if values else str(m["cmd"])
     with tempfile.TemporaryFile() as out:
         proc = subprocess.Popen(cmd, shell=True, cwd=cell, stdout=out, stderr=subprocess.DEVNULL)
         try:
@@ -363,13 +374,13 @@ def cmd_value(cell: Path, m: dict, fill=None):  # the last number it prints, or 
         found = re.findall(r"-?\d+(?:\.\d+)?", out.read().decode("utf-8", errors="replace"))
     return code if m.get("value") == "exit" else float(found[-1]) if found else None
 
-def metric(cell: Path, m: dict, marks: dict, fill=None):  # one metric of one cell; None when it has no value
+def metric(cell: Path, m: dict, marks: dict, values=None):  # one metric of one cell; None when it has no value
     kind, path = m["kind"], cell / str(m.get("file", ""))
     if kind == "minutes":
         t = lambda k: datetime.datetime.strptime(marks[k], "%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
         return (t("end") - t("start")).total_seconds() / 60 if marks.get("start") and marks.get("end") else None
     text = read_text(path) if kind in ("words", "count", "repeats") and path.is_file() else None
-    return cmd_value(cell, m, fill) if kind == "cmd" else json_value(path, m) if kind == "json" else \
+    return cmd_value(cell, m, values) if kind == "cmd" else json_value(path, m) if kind == "json" else \
         int(path.is_file()) if kind == "exists" else None if text is None else \
         len(text.split()) if kind == "words" else len(re.findall(m["regex"], text, re.M)) if kind == "count" else repeats(text, int(m.get("n", 8)))
 
@@ -413,8 +424,13 @@ def arm_stats(values: list, m: dict) -> dict:  # values: one per valid cell, Non
         st["pass_rate"] = num(sum(ok) / len(ok)) if ok else 0
     return st
 
+def sig3(x) -> str:  # three significant digits, no exponent, no trailing zeros; 100 or more a whole number
+    if x is None or x == 0 or abs(x) >= 99.95:
+        return "-" if x is None else str(round(x))
+    return f"{x:.{2 - math.floor(math.log10(abs(x)))}f}".rstrip("0").rstrip(".")
+
 def status_line(s: dict) -> str:  # built from scores.json alone
-    t, fmt, changed = s["tests"][s["main"]], lambda x: "-" if x is None else f"{x:.1f}", s["fixture_changed"]
+    t, fmt, changed = s["tests"][s["main"]], sig3, s["fixture_changed"]
     control = [] if s["control_passes"] is None else [f"control {'passes' if s['control_passes'] else 'fails'}"]
     main = judge_text(s["main"], t) if t.get("kind") == "judge" else \
         f"{s['main']} {fmt(t['old'])} → {fmt(t['new'])} (p {t['p_better']:.3f})"
@@ -426,37 +442,43 @@ def status_line(s: dict) -> str:  # built from scores.json alone
 def cmd_score(run: Path):
     state, cells = load_cells(run), {}
     spec, every, (old, new) = state["spec"], state["spec"]["metrics"], state["spec"]["compare"]
-    fill, metrics = places(run, state), [m for m in every if m["kind"] != "judge"]
+    values, metrics = places(run, state), [m for m in every if m["kind"] != "judge"]
     book = load_json(run / "judges.json")
     for cid, info in sorted(state["cells"].items()):
         cell, marks = run / "cells" / cid, load_json(run / "cells" / cid / ".mark") or {}
         valid = bool(marks.get("end")) and all((cell / o).is_file() for o in spec["outputs"])
         cells[cid] = {"arm": info["arm"], "rep": info["rep"], "valid": valid,
-                      "values": {m["name"]: num(metric(cell, m, marks, fill)) for m in metrics} if valid else {}}
+                      "values": {m["name"]: num(metric(cell, m, marks, values)) for m in metrics} if valid else {}}
     by = {a["name"]: [c for c in cells.values() if c["arm"] == a["name"]] for a in spec["arms"]}
     got = {a: {m["name"]: [c["values"][m["name"]] for c in cs if c["valid"]] for m in metrics} for a, cs in by.items()}
     arms = {a: {"cells": len(cs), "valid": sum(c["valid"] for c in cs),
                 "metrics": {m["name"]: arm_stats(got[a][m["name"]], m) for m in metrics}} for a, cs in by.items()}
     tests = {m["name"]: judge_test(run, m, (book or {}).get("judges", {}), old, new) for m in every
              if m["kind"] == "judge"}
+    control, alone = next((a["name"] for a in spec["arms"] if not a["brief"]), None), []
     for m in metrics:  # p at 6 places: the nearest p to 0.05 that is not 0.05 lies over 3e-6 away, so the cut holds
         name, sign = m["name"], 1 if m["better"] == "higher" else -1
-        o, w = ([x for x in got[a][name] if x is not None] for a in (old, new))
+        o, w, c = ([x for x in got[a][name] if x is not None] for a in (old, new, control or new))
         mo, mn = arms[old]["metrics"][name]["mean"], arms[new]["metrics"][name]["mean"]
         t = tests[name] = {"role": m["role"], "better": m["better"], "old": mo, "new": mn,
                            "p_better": round(perm_p(o, w, sign), 6), "p_worse": round(perm_p(o, w, -sign), 6)}
         if m["role"] == "guard":
             t["broken"] = t["p_worse"] <= ALPHA and sign * (mo - mn) > m.get("tolerance", 0.1) * abs(mo)
-    control = next((a["name"] for a in spec["arms"] if not a["brief"]), None)
+        elif control:  # a target, against the control too: does the old brief, or the new, add anything?
+            t["p_vs_control"] = round(perm_p(c, w, sign), 6)
+            alone += [f"old is not better than the control on {name}"] * (control != old and round(perm_p(
+                c, o, sign), 6) > ALPHA)
     gated = [m["name"] for m in metrics if m["role"] == "target" and "pass" in m]
     passes = all(arms[control]["metrics"][g]["pass_rate"] >= GATE for g in gated) if control and gated else None
     targets = [tests[m["name"]] for m in every if m["role"] == "target"]
-    verdict = "TOO FEW" if min(arms[old]["valid"], arms[new]["valid"]) < 3 else "NOTHING TO FIX" if passes else \
+    passes_on = passes and not any(t.get("p_vs_control", 1) <= ALPHA for t in targets)  # new beats it: go on
+    verdict = "TOO FEW" if min(arms[old]["valid"], arms[new]["valid"]) < 3 else "NOTHING TO FIX" if passes_on else \
         "ADOPT" if any(t["p_better"] <= ALPHA for t in targets) and not any(t["p_worse"] <= ALPHA for t in targets) \
         and not any(t.get("broken") for t in tests.values()) else "KEEP OLD"
     changed, lost = tree_hash(run / "fixture") != state["fixture_hash"], [c for c in cells if not cells[c]["valid"]]
-    flags = (["fixture changed"] if changed else []) + [f"spread {x} on {a} {n}" for a in (old, new) for n, st in
-                                                        arms[a]["metrics"].items() if (x := st["spread"] or 0) > SPREAD]
+    exits = {m["name"] for m in metrics if m["kind"] == "cmd" and m.get("value") == "exit"}  # 0 or 1: no spread
+    flags = ["fixture changed"] * changed + [f"spread {x} on {a} {n}" for a in (old, new) for n, st in arms[a][
+        "metrics"].items() if n not in exits and (x := st["spread"] or 0) > SPREAD] + alone
     judged = [(n, t) for n, t in tests.items() if t.get("kind") == "judge"]
     for n, t in judged:  # a judge that keeps to one position reads the order, not the text
         a, b, on = t["positions"]["first"], t["positions"]["second"], f" on {n}" * (len(judged) > 1)
@@ -476,9 +498,11 @@ def cmd_score(run: Path):
 def report(s: dict) -> str:  # eval.md: the line, the verdict, the flags and a row per metric and arm
     row = lambda *xs: "| " + " | ".join("-" if x is None else str(x) for x in xs) + " |"  # noqa: E731
     out = [f"# {s['name']}", "", s["line"], "", f"Flags: {'; '.join(s['flags']) or 'none'}.", "",
-           row("metric", "arm", "n", "mean", "stdev", "spread", "pass rate", "p better", "p worse", "broken")]
-    out += ["|---" * 10 + "|"] + [row(n, a, *(st[k] for k in ("n", "mean", "stdev", "spread")), st.get("pass_rate"),
-                *((t["p_better"], t["p_worse"], t.get("broken")) if a == s["compare"][1] else ("", "", "")))
+           row("metric", "arm", "n", "mean", "stdev", "spread", "pass rate", "p better", "p worse", "p vs control",
+               "broken")]
+    out += ["|---" * 11 + "|"] + [row(n, a, *(st[k] for k in ("n", "mean", "stdev", "spread")), st.get("pass_rate"),
+                *((t["p_better"], t["p_worse"], t.get("p_vs_control"), t.get("broken")) if a == s["compare"][1] else
+                  ("",) * 4))
             for n, t in s["tests"].items() if t.get("kind") != "judge" for a, x in s["arms"].items()
             for st in [x["metrics"][n]]]
     judged = [(n, t) for n, t in s["tests"].items() if t.get("kind") == "judge"]

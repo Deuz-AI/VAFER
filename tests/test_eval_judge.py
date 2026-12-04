@@ -251,16 +251,19 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(len(out["warnings"]), 1)
         self.assertIn("5", out["warnings"][0])
         self.assertEqual(out["est_agents"], 6 + 1 + 6)  # cells, the runner, 2 folders per pair
-        self.assertEqual(out["est_tokens"], 55000 * 6 + 100000 * 6)
+        self.assertEqual(out["est_tokens"], 60000 * 13)  # 60,000 per agent, judge folders alike
+        self.assertEqual(out["est_minutes"], 1 + 4)  # low cells, then the high judges, which cover the runner
         code, out = self.prep(reps=5, run="run5")
         self.assertEqual((code, out["warnings"]), (0, []))
         self.assertEqual(out["est_agents"], 10 + 1 + 10)
+        self.assertEqual(out["est_tokens"], 60000 * 21)
 
     def test_a_spec_without_a_judge_metric_has_no_judge_in_its_args(self):
         code, out = self.prep(metrics=[{**WORDS, "role": "target"}])
         self.assertEqual(code, 0, out)
         self.assertFalse(out["args"].get("judge", False))
         self.assertEqual((out["est_agents"], out["warnings"]), (10, []))
+        self.assertEqual((out["est_tokens"], out["est_minutes"]), (60000 * 10, 1))
 
     def test_the_spec_check_knows_the_judge_kind(self):
         bad = {"no question": {**JUDGE, "question": ""}, "a better": {**JUDGE, "better": "higher"},

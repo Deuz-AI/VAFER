@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -151,8 +152,11 @@ class PrepTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(out["ok"])
         args = out["args"]
-        self.assertEqual(set(args), {"run", "python", "web", "cells"})
+        self.assertEqual(set(args), {"run", "python", "web", "cells", "script"})
         self.assertEqual(args["run"], (self.tmp / "run").resolve().as_posix())
+        self.assertEqual(args["script"], SCRIPT.resolve().as_posix())  # the pairs runner needs it
+        self.assertTrue(Path(args["script"]).is_absolute() and args["script"].endswith("/vafer_eval.py"))
+        self.assertNotIn("\\", args["script"])
         self.assertEqual((args["python"], args["web"]), (sys.executable, False))
         arms = self.arm_map("run")
         effort = {"control": "low", "old": "low", "new": "high"}
@@ -162,12 +166,37 @@ class PrepTest(unittest.TestCase):
         self.assertEqual((out["cells"], out["est_agents"]), (9, 9))
         self.assertGreater(out["est_minutes"], 0)
 
-    def test_est_tokens_is_55000_per_cell_without_a_judge_metric(self):
+    def test_est_tokens_is_60000_per_agent(self):
         code, out = self.prep()
         self.assertEqual(code, 0, out)
-        self.assertEqual(out["est_tokens"], 55000 * 9)
+        self.assertEqual(out["est_tokens"], 60000 * out["est_agents"])
         code, out = self.prep("run2", reps=5)
-        self.assertEqual((out["cells"], out["est_agents"], out["est_tokens"]), (15, 15, 55000 * 15))
+        self.assertEqual((out["cells"], out["est_agents"], out["est_tokens"]), (15, 15, 60000 * 15))
+
+    def test_est_minutes_follow_the_highest_effort_and_web(self):
+        low = [{"name": "control", "effort": "low"}, {"name": "old", "brief": "briefs/old.md", "effort": "low"},
+               {"name": "new", "brief": "briefs/new.md", "effort": "low"}]
+        cases = {"low": ({"arms": low}, 1), "high": ({}, 4), "web": ({"arms": low, "web": True}, 4)}
+        for i, (name, (changes, minutes)) in enumerate(cases.items()):
+            with self.subTest(name):
+                code, out = self.prep(f"run{i}", **changes)
+                self.assertEqual((code, out["est_minutes"]), (0, minutes), out)
+
+    def test_brief_and_task_line_placeholders_are_filled_and_spec_paths_normalised(self):
+        (self.src / "briefs" / "new.md").write_text(
+            'Back up {RUN}/items.md first.\nRun {PYTHON} "{SPEC}/../x/y.py" on it.\n', encoding="utf-8")
+        self.prep(task="Read {RUN}/items.md; the notes are in {SPEC}/notes.md.")
+        run, spec_dir = self.tmp / "run", Path(ve.load_cells(self.tmp / "run")["spec_file"]).parent
+        exe = f'"{sys.executable}"' if " " in sys.executable else sys.executable
+        tool = Path(os.path.normpath(spec_dir.parent / "x" / "y.py")).as_posix()
+        for cid, (arm, _) in self.arm_map("run").items():
+            cell = (run / "cells" / cid).resolve().as_posix()
+            text = (run / "cells" / cid / "TASK.md").read_bytes().decode("utf-8")
+            line = f"Read {cell}/items.md; the notes are in {spec_dir.as_posix()}/notes.md.\n"
+            self.assertTrue(text.endswith(line), text)
+            self.assertNotRegex(text, r"\{(RUN|PYTHON|SPEC)\}|\.\.")
+            if arm == "new":
+                self.assertIn(f'Back up {cell}/items.md first.\nRun {exe} "{tool}" on it.', text)
 
     def mark_text(self, cell, what):
         p = subprocess.run([sys.executable, str(self.tmp / "run" / "mark.py"), str(cell), what],
@@ -225,7 +254,8 @@ class PrepTest(unittest.TestCase):
 
     def test_usage_text_names_each_command_and_its_output(self):
         for part in ("prep <spec> <run>", "mark.py <cell> start|end", "score <run>", "est_agents", "est_tokens",
-                     "cells.json", "{SPEC}", "{PYTHON}", "{FIXTURE}", "mode_share"):
+                     "cells.json", "{SPEC}", "{PYTHON}", "{FIXTURE}", "mode_share", "script", "measured",
+                     "p_vs_control"):
             self.assertIn(part, ve.__doc__)
 
 

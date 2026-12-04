@@ -21,7 +21,7 @@ ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metad
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
 MAX_SKILL_WORDS = 600  # 0.2 adds the judge metric and its pairs step to the text
 MAX_DESCRIPTION_CHARS = 450
-MAX_SCRIPT_LINES = 520  # 0.2 adds the judge metric: the pairs command and its sign test
+MAX_SCRIPT_LINES = 540  # 0.3 adds the test against the control and the brief placeholders
 MAX_WORKFLOW_LINES = 200
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
