@@ -78,6 +78,43 @@ class MetricTest(Temp):
         self.write("bad.json", "{not json")
         self.assertIsNone(self.value(kind="json", file="bad.json", path="x"))
 
+    def agg(self, values, agg):
+        self.write("v.json", json.dumps({"rows": [{"score": v} for v in values]}))
+        return self.value(kind="json", file="v.json", path="rows.*.score", agg=agg)
+
+    def test_json_stdev_is_the_spread_of_the_values_and_0_when_they_are_equal(self):
+        self.assertEqual(self.agg([4, 4, 4, 4], "stdev"), 0)
+        self.assertAlmostEqual(self.agg([1, 3], "stdev"), 1)  # the spread of these values, not of a sample
+        self.assertAlmostEqual(self.agg([1, 2, 3, 4, 5], "stdev"), 2 ** 0.5)
+        self.assertEqual(self.agg([7], "stdev"), 0)
+        self.assertIsNone(self.agg([], "stdev"))
+
+    def test_json_range_is_max_minus_min(self):
+        self.assertEqual(self.agg([3, 1, 5, 2], "range"), 4)
+        self.assertEqual(self.agg([2.5, 2.5], "range"), 0)
+        self.assertIsNone(self.agg([], "range"))
+
+    def test_json_mode_share_is_the_share_of_the_most_common_value(self):
+        self.assertEqual(self.agg([1, 1, 2, 3], "mode_share"), 0.5)
+        self.assertEqual(self.agg([4, 4, 4, 4], "mode_share"), 1)
+        self.assertEqual(self.agg([1, 2, 3, 4, 5], "mode_share"), 0.2)
+        self.assertIsNone(self.agg([], "mode_share"))
+
+    def test_cmd_placeholders_name_the_spec_folder_the_python_and_the_clean_fixture(self):
+        spec = self.write("spec/spec.json", "{}")
+        self.write("spec/probe.py", "import sys\nprint(len(open(sys.argv[1], encoding='utf-8').readlines()))\n")
+        self.write("run/fixture/items.md", "1. stone\n2. leaf\n3. hill\n")
+        state = {"spec_file": spec.as_posix()}
+        places = ve.places(self.tmp / "run", state)
+        cmd = '{PYTHON} "{SPEC}/probe.py" "{FIXTURE}/items.md"'
+        self.assertEqual(ve.metric(self.tmp, {"kind": "cmd", "cmd": cmd}, {}, places), 3)
+        self.assertEqual(places["{SPEC}"], spec.parent.resolve().as_posix())
+        self.assertEqual(places["{FIXTURE}"], (self.tmp / "run" / "fixture").resolve().as_posix())
+        with mock.patch.object(ve.sys, "executable", "C:/Program Files/Python/python.exe"):
+            self.assertEqual(ve.places(self.tmp / "run", state)["{PYTHON}"], '"C:/Program Files/Python/python.exe"')
+        with mock.patch.object(ve.sys, "executable", "/usr/bin/python3"):
+            self.assertEqual(ve.places(self.tmp / "run", state)["{PYTHON}"], "/usr/bin/python3")
+
     def test_cmd_last_number_exit_code_and_timeout(self):
         self.write("n.txt", "x")
         self.assertEqual(self.value(kind="cmd", cmd=f'{PY} -c "print(3); print(\'got 41.5 ok\')"'), 41.5)
@@ -106,7 +143,7 @@ class PermutationTest(unittest.TestCase):
 class ScoreTest(Temp):
     """Three arms of five cells. Each cell writes out.json {"value": target, "kept": guard}."""
 
-    def prep(self, reps=5, control=True):
+    def prep(self, reps=5, control=True, extra=()):
         src = self.tmp / "src"
         self.write("src/fixture/items.md", "1. stone\n2. leaf\n")
         self.write("src/briefs/old.md", "Rank the items.\n")
@@ -120,7 +157,7 @@ class ScoreTest(Temp):
                             {"name": "kept", "kind": "json", "file": "out.json", "path": "kept", "role": "guard",
                              "better": "higher"},
                             {"name": "time", "kind": "minutes", "role": "guard", "better": "lower",
-                             "tolerance": 100}],
+                             "tolerance": 100}, *extra],
                 "compare": ["old", "new"]}
         self.write("src/spec.json", json.dumps(spec))
         code, out = run_main("prep", src / "spec.json", self.tmp / "run")
@@ -166,6 +203,16 @@ class ScoreTest(Temp):
         self.assertEqual(scores["arms"]["old"]["metrics"]["time"]["mean"], 3)
         self.assertTrue(all(c["valid"] for c in scores["cells"].values()))
         self.assertTrue((self.run_dir / "eval.md").is_file())
+
+    def test_a_cmd_metric_in_the_spec_gets_its_placeholders_filled(self):
+        self.write("src/probe.py", "import sys\nprint(len(open(sys.argv[1], encoding='utf-8').readlines()) * 10)\n")
+        probe = {"name": "probe", "kind": "cmd", "cmd": '{PYTHON} "{SPEC}/probe.py" "{FIXTURE}/items.md"',
+                 "role": "guard", "better": "higher"}
+        self.prep(extra=[probe])
+        self.fill({"control": self.LOW, "old": self.LOW, "new": self.HIGH})
+        (self.run_dir / "fixture" / "items.md").write_text("1. stone\n2. leaf\n3. hill\n", encoding="utf-8")
+        _, scores = self.score()  # the clean copy is read, not the cell's two lines, so its third line counts
+        self.assertEqual({c["values"]["probe"] for c in scores["cells"].values()}, {30})
 
     def test_keep_old_when_the_difference_is_noise(self):
         self.prep()
@@ -252,7 +299,7 @@ class ScoreTest(Temp):
 class BudgetTest(unittest.TestCase):
     def test_script_stays_small_and_uses_only_the_standard_library(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertLessEqual(len(text.splitlines()), 380)
+        self.assertLessEqual(len(text.splitlines()), 520)  # 0.2 adds the judge metric: pairs and the sign test
         mods = set()
         for line in text.splitlines():
             if line.startswith("import "):

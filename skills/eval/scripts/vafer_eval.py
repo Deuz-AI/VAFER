@@ -3,10 +3,12 @@
 
 Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 refused or bad input
 (then the object is {"ok": false, "error": "..."}; a bad spec adds errors: [{name, detail}], one per problem).
-  prep <spec> <run>  -> {ok, args, cells, est_agents, est_minutes}. args is what the Workflow call takes:
-      {run, python, web, cells: [{id, effort, model}]}, model null when the arm names none; cells is the count;
-      est_agents = cells (retries come on top). Error names: missing-field, unknown-metric-kind, too-few-arms,
-      too-many-arms, too-many-cells, missing-brief, missing-fixture, fixture-too-large, bad-value.
+  prep <spec> <run>  -> {ok, args, cells, est_agents, est_minutes, est_tokens}. args is what the Workflow call
+      takes: {run, python, web, cells: [{id, effort, model}]}, model null when the arm names none; cells is the
+      count; est_agents = cells (retries come on top); est_tokens is rough: 55,000 per cell plus 100,000 per judge
+      folder, the figures of one measured run (15 cells, about 820k tokens). Error names: missing-field,
+      unknown-metric-kind, too-few-arms, too-many-arms, too-many-cells, missing-brief, missing-fixture,
+      fixture-too-large, bad-value.
       Copies the fixture to <run>/fixture/ (the clean copy) and to <run>/cells/c01 .. cNN, the arm of each cell
       drawn by a shuffle seeded from the spec file's hash. Writes <run>/cells.json {spec_file, spec_hash,
       fixture_hash, spec: the checked spec with absolute paths, cells: {c01: {arm, rep, task}}}, the helper
@@ -14,15 +16,19 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
       the cell path, or the task line alone for the control. Refuses a run whose cells were started.
   <run>/mark.py <cell> start|end  -> {ok, cell, start, end?}. <cell> is c01 or the cell path. Writes the UTC time
       as JSON {start, end?} to <cell>/.mark; a start on a cell started before first restores the cell from
-      <run>/fixture/ and its task text, and clears end.
+      <run>/fixture/ and its task text, and clears end. A start prints, after its JSON line, a blank line and the
+      text of TASK.md, so the agent needs no separate read.
   score <run>  -> {ok, verdict, line, flags, valid, cells}. Valid cell: an end mark and every output. scores.json
       {verdict, line, main, flags, cells: {c01: {arm, rep, valid, values}}, arms: {arm: {cells, valid, metrics: {m: {n,
       mean, stdev, spread, pass_rate?}}}}, tests: {m: {old, new, p_better, p_worse, broken?}}}; eval.md as a table.
 
 Spec fields: name, fixture, task, arms [{name, brief?, effort?, model?}] (2-4, one control at most), reps (3-8,
 default 5, arms x reps <= 24), outputs, metrics [{name, kind, role, better, ...}], compare [old, new], web.
-Metric kinds and their fields: words, repeats, exists (file); count (file, regex); json (file, path, agg?);
-minutes; cmd (cmd, value?). Paths in the spec resolve against the spec file's folder. Stdlib only.
+Metric kinds and their fields: words, repeats, exists (file); count (file, regex); json (file, path, agg?: len,
+distinct, mean, min, max, stdev, range = max - min, mode_share = the share of the values equal to the most common
+one); minutes; cmd (cmd, value?), run in the cell, where {SPEC} becomes the spec file's folder, {PYTHON} the
+interpreter running this script (quoted when it holds a space) and {FIXTURE} the run's clean fixture copy.
+Paths in the spec resolve against the spec file's folder. Stdlib only.
 """
 from __future__ import annotations
 
@@ -33,7 +39,11 @@ from pathlib import Path
 EFFORTS, MINUTES = ("low", "medium", "high"), {"low": 4, "medium": 8, "high": 15}
 KINDS = {"words": ("file",), "count": ("file", "regex"), "repeats": ("file",), "json": ("file", "path"),
          "exists": ("file",), "minutes": (), "cmd": ("cmd",)}
-AGGS, CMD_LIMIT, ALPHA, GATE, SPREAD = ("len", "distinct", "mean", "min", "max"), 120, 0.05, 0.8, 0.3
+NUM_AGGS = {"mean": statistics.fmean, "min": min, "max": max,  # stdev over all the values, not as of a sample
+            "stdev": statistics.pstdev, "range": lambda v: max(v) - min(v),
+            "mode_share": lambda v: max(collections.Counter(v).values()) / len(v)}
+AGGS, CMD_LIMIT, ALPHA, GATE, SPREAD = ("len", "distinct", *NUM_AGGS), 120, 0.05, 0.8, 0.3
+CELL_TOKENS, JUDGE_TOKENS = 55_000, 100_000  # rough, from one measured run
 REQUIRED = ("name", "fixture", "task", "arms", "outputs", "metrics", "compare")
 MAX_CELLS, MAX_FIXTURE = 24, 50 * 1024 * 1024
 ARM_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -57,6 +67,8 @@ def main(argv):
     cell = HERE / "cells" / cid
     path = cell / ".mark"
     marks = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a task text need not be ASCII
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if argv[1] == "start":
         if marks.get("start"):  # a retry: put the folder back as it was handed out
@@ -69,6 +81,8 @@ def main(argv):
         marks["end"] = now
     path.write_text(json.dumps(marks), encoding="utf-8")
     print(json.dumps({"ok": True, "cell": cid, **marks}))
+    if argv[1] == "start":  # the clock runs; hand over the task
+        print("\n" + (cell / "TASK.md").read_bytes().decode("utf-8", errors="replace"), end="")
     return 0
 
 if __name__ == "__main__":
@@ -237,7 +251,7 @@ def cmd_prep(spec_path: Path, run: Path):
     minutes = max(MINUTES[a["effort"]] for a in spec["arms"]) + (5 if spec["web"] else 0)
     return 0, {"ok": True, "args": {"run": run.as_posix(), "python": sys.executable, "web": spec["web"],
                                     "cells": args}, "cells": len(cells), "est_agents": len(cells),
-               "est_minutes": minutes}
+               "est_minutes": minutes, "est_tokens": CELL_TOKENS * len(cells)}
 
 def num(x):  # the number format of scores.json: whole numbers stay whole, the rest is rounded to 4 places
     return None if x is None else int(x) if float(x).is_integer() else round(float(x), 4)
@@ -261,15 +275,23 @@ def json_value(path: Path, m: dict):  # the value at a dotted path; '*' walks a 
         values = [x for v in values for x in (v if step == "*" and isinstance(v, list) else
                   [v[step]] if isinstance(v, dict) and step in v else [])]
     nums, one = [float(x) for x in values if isinstance(x, (int, float))], values[0] if len(values) == 1 else None
-    if data is None or agg in ("mean", "min", "max"):
-        return {"mean": statistics.fmean, "min": min, "max": max}[agg](nums) if data is not None and nums else None
+    if data is None or agg in NUM_AGGS:
+        return NUM_AGGS[agg](nums) if data is not None and nums else None
     return len({json.dumps(x, sort_keys=True) for x in values}) if agg == "distinct" else len(values) if \
         agg == "len" or "*" in steps else len(one) if isinstance(one, (list, dict)) else \
         float(one) if isinstance(one, (int, float)) else None
 
-def cmd_value(cell: Path, m: dict):  # the last number it prints, or the exit code with "value": "exit"
+def places(run: Path, state: dict) -> dict:  # what {SPEC}, {PYTHON} and {FIXTURE} stand for in a cmd metric
+    exe = sys.executable
+    return {"{SPEC}": Path(state["spec_file"]).resolve().parent.as_posix(),
+            "{PYTHON}": f'"{exe}"' if " " in exe else exe, "{FIXTURE}": (Path(run) / "fixture").resolve().as_posix()}
+
+def cmd_value(cell: Path, m: dict, fill=None):  # the last number it prints, or the exit code with "value": "exit"
+    cmd = str(m["cmd"])
+    for key, value in (fill or {}).items():
+        cmd = cmd.replace(key, value)
     with tempfile.TemporaryFile() as out:
-        proc = subprocess.Popen(m["cmd"], shell=True, cwd=cell, stdout=out, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, shell=True, cwd=cell, stdout=out, stderr=subprocess.DEVNULL)
         try:
             code = proc.wait(timeout=CMD_LIMIT)
         except subprocess.TimeoutExpired:  # on Windows the shell's children go too, or they would keep running
@@ -280,15 +302,15 @@ def cmd_value(cell: Path, m: dict):  # the last number it prints, or the exit co
         found = re.findall(r"-?\d+(?:\.\d+)?", out.read().decode("utf-8", errors="replace"))
     return code if m.get("value") == "exit" else float(found[-1]) if found else None
 
-def metric(cell: Path, m: dict, marks: dict):  # one metric of one cell; None when it has no value
+def metric(cell: Path, m: dict, marks: dict, fill=None):  # one metric of one cell; None when it has no value
     kind, path = m["kind"], cell / str(m.get("file", ""))
     if kind == "minutes":
         t = lambda k: datetime.datetime.strptime(marks[k], "%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
         return (t("end") - t("start")).total_seconds() / 60 if marks.get("start") and marks.get("end") else None
     text = read_text(path) if kind in ("words", "count", "repeats") and path.is_file() else None
-    return cmd_value(cell, m) if kind == "cmd" else json_value(path, m) if kind == "json" else int(path.is_file()) \
-        if kind == "exists" else None if text is None else len(text.split()) if kind == "words" else \
-        len(re.findall(m["regex"], text, re.M)) if kind == "count" else repeats(text, int(m.get("n", 8)))
+    return cmd_value(cell, m, fill) if kind == "cmd" else json_value(path, m) if kind == "json" else \
+        int(path.is_file()) if kind == "exists" else None if text is None else \
+        len(text.split()) if kind == "words" else len(re.findall(m["regex"], text, re.M)) if kind == "count" else repeats(text, int(m.get("n", 8)))
 
 def perm_p(old: list, new: list, sign: int = 1) -> float:  # exact, one-sided: new sums as high (sign -1: as low)
     pool, k = [sign * v for v in old + new], len(new)
@@ -314,11 +336,12 @@ def status_line(s: dict) -> str:  # built from scores.json alone
 def cmd_score(run: Path):
     state, cells = load_cells(run), {}
     spec, metrics, (old, new) = state["spec"], state["spec"]["metrics"], state["spec"]["compare"]
+    fill = places(run, state)
     for cid, info in sorted(state["cells"].items()):
         cell, marks = run / "cells" / cid, load_json(run / "cells" / cid / ".mark") or {}
         valid = bool(marks.get("end")) and all((cell / o).is_file() for o in spec["outputs"])
         cells[cid] = {"arm": info["arm"], "rep": info["rep"], "valid": valid,
-                      "values": {m["name"]: num(metric(cell, m, marks)) for m in metrics} if valid else {}}
+                      "values": {m["name"]: num(metric(cell, m, marks, fill)) for m in metrics} if valid else {}}
     by = {a["name"]: [c for c in cells.values() if c["arm"] == a["name"]] for a in spec["arms"]}
     got = {a: {m["name"]: [c["values"][m["name"]] for c in cs if c["valid"]] for m in metrics} for a, cs in by.items()}
     arms = {a: {"cells": len(cs), "valid": sum(c["valid"] for c in cs),

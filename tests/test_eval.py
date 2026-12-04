@@ -91,6 +91,15 @@ class PrepTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.errors(**changes), [name])
 
+    def test_the_new_json_aggs_pass_the_spec_check(self):
+        for i, agg in enumerate(("stdev", "range", "mode_share")):
+            with self.subTest(agg):
+                metric = {"name": "m", "kind": "json", "file": "out.json", "path": "items.*.n", "agg": agg,
+                          "role": "target", "better": "lower"}
+                code, out = self.prep(f"run{i}", metrics=[metric])
+                self.assertEqual(code, 0, out)
+        self.assertEqual(self.errors(metrics=[{**metric, "agg": "median"}]), ["bad-value"])
+
     def test_prep_copies_the_fixture_into_every_cell_and_the_clean_copy(self):
         code, out = self.prep()
         self.assertEqual(code, 0, out)
@@ -153,11 +162,38 @@ class PrepTest(unittest.TestCase):
         self.assertEqual((out["cells"], out["est_agents"]), (9, 9))
         self.assertGreater(out["est_minutes"], 0)
 
-    def mark(self, cell, what):
+    def test_est_tokens_is_55000_per_cell_without_a_judge_metric(self):
+        code, out = self.prep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["est_tokens"], 55000 * 9)
+        code, out = self.prep("run2", reps=5)
+        self.assertEqual((out["cells"], out["est_agents"], out["est_tokens"]), (15, 15, 55000 * 15))
+
+    def mark_text(self, cell, what):
         p = subprocess.run([sys.executable, str(self.tmp / "run" / "mark.py"), str(cell), what],
-                           capture_output=True, text=True, encoding="utf-8")
+                           capture_output=True)
         self.assertEqual(p.returncode, 0, p.stderr)
-        return json.loads(p.stdout)
+        return p.stdout.decode("utf-8")
+
+    def mark(self, cell, what):  # the JSON line; a start prints the task text after it
+        return json.loads(self.mark_text(cell, what).splitlines()[0])
+
+    def test_start_prints_the_task_text_after_its_json_line_and_a_second_start_still_restores(self):
+        self.prep()
+        cid = next(c for c, (arm, _) in sorted(self.arm_map("run").items()) if arm == "new")  # its brief is not ASCII
+        cell = self.tmp / "run" / "cells" / cid
+        task = (cell / "TASK.md").read_bytes().decode("utf-8")
+        for round_ in (1, 2):  # the second start puts the folder back first, then prints the task again
+            with self.subTest(round=round_):
+                out = self.mark_text(cid, "start").replace("\r\n", "\n")
+                line, _, rest = out.partition("\n")
+                self.assertEqual(set(json.loads(line)), {"ok", "cell", "start"})
+                self.assertEqual(rest, "\n" + task)
+                self.assertEqual((cell / "TASK.md").read_bytes().decode("utf-8"), task)
+                self.assertFalse((cell / "out.json").exists())
+                (cell / "out.json").write_text("{}", encoding="utf-8")
+                (cell / "TASK.md").write_text("gone", encoding="utf-8")
+        self.assertEqual(self.mark_text(cid, "end").replace("\r\n", "\n").count("\n"), 1)  # an end: JSON only
 
     def test_mark_writes_start_and_end_and_a_second_start_resets_the_cell(self):
         self.prep()
@@ -188,7 +224,8 @@ class PrepTest(unittest.TestCase):
         self.assertIn("started", out["error"])
 
     def test_usage_text_names_each_command_and_its_output(self):
-        for part in ("prep <spec> <run>", "mark.py <cell> start|end", "score <run>", "est_agents", "cells.json"):
+        for part in ("prep <spec> <run>", "mark.py <cell> start|end", "score <run>", "est_agents", "est_tokens",
+                     "cells.json", "{SPEC}", "{PYTHON}", "{FIXTURE}", "mode_share"):
             self.assertIn(part, ve.__doc__)
 
 

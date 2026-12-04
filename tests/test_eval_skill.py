@@ -19,9 +19,9 @@ WORKFLOW = SKILL_DIR / "workflows" / "eval.js"
 EXAMPLE = SKILL_DIR / "examples" / "judge-ties"
 ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
-MAX_SKILL_WORDS = 500
+MAX_SKILL_WORDS = 600  # 0.2 adds the judge metric and its pairs step to the text
 MAX_DESCRIPTION_CHARS = 450
-MAX_SCRIPT_LINES = 380
+MAX_SCRIPT_LINES = 520  # 0.2 adds the judge metric: the pairs command and its sign test
 MAX_WORKFLOW_LINES = 200
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
@@ -33,7 +33,7 @@ def split_skill() -> tuple[str, str]:
 
 def run_cmd(*argv) -> tuple[int, dict]:
     proc = subprocess.run([sys.executable, *map(str, argv)], capture_output=True)
-    return proc.returncode, json.loads(proc.stdout.decode("utf-8"))
+    return proc.returncode, json.loads(proc.stdout.decode("utf-8").splitlines()[0])  # a start prints the task after
 
 
 class SkillHygieneTest(unittest.TestCase):
