@@ -1,0 +1,549 @@
+"""Offline tests for skills/build/scripts/vafer_build.py, run on temporary git repositories."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+SKILL_DIR = REPOSITORY / "skills" / "build"
+SCRIPT = SKILL_DIR / "scripts" / "vafer_build.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import vafer_build as vb  # noqa: E402
+
+OK = 'python -c "pass"'
+FAIL = "python -c \"print('çalıştı'); raise SystemExit(3)\""
+MAX_SCRIPT_LINES = 430  # design cap 400, plus usage text; +9 in review: no-change gate, diff flags, uncommitted
+# +6: parse() tracks code fences so a task heading inside a fenced example stays Do text; +2: the open-fence flag
+MAX_FORMAT_WORDS = 400
+STDLIB = set(sys.stdlib_module_names) | {"__future__"}
+EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
+_saved_env = {}
+
+
+def setUpModule():
+    """Keep the developer's global and system git config (identity, hooks, autocrlf) out of the tests."""
+    empty = Path(tempfile.mkdtemp(prefix="vafer-gitcfg-")) / "gitconfig"
+    empty.write_text("", encoding="utf-8")
+    for key, value in (("GIT_CONFIG_GLOBAL", str(empty)), ("GIT_CONFIG_NOSYSTEM", "1")):
+        _saved_env[key] = os.environ.get(key)
+        os.environ[key] = value
+
+
+def tearDownModule():
+    for key, value in _saved_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
+def block(tid, title="Step", files=None, needs="none", consumes=None, produces=None, run=OK, effort=None,
+          do="Write it."):
+    fields = [("Files", files if files is not None else f"src/{tid.lower()}.py"), ("Needs", needs),
+              ("Consumes", consumes), ("Produces", produces), ("Run", run), ("Effort", effort), ("Do", do)]
+    return "\n".join([f"## {tid}: {title}"] + [f"{k}: {v}" for k, v in fields if v is not None])
+
+
+def plan(*blocks, header=f"Goal: Add a greeting.\nSuite: {OK}"):
+    return "# Plan: greet\n\n" + header + "\n\n" + "\n\n".join(blocks) + "\n"
+
+
+THREE = plan(block("T1", "Write greet", produces="greet"), block("T2", "Write docs", files="docs/greet guide.md"),
+             block("T3", "Use greet", needs="T1", consumes="greet", effort="high", do="Call greet().\nKeep it short."))
+
+
+def git(repo, *args):
+    out = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8")
+    if out.returncode:
+        raise AssertionError(f"git {args}: {out.stderr}")
+    return out.stdout.strip()
+
+
+class LintTest(unittest.TestCase):
+    def kinds(self, text):
+        return [f["kind"] for f in vb.lint_text(text)["flags"]]
+
+    def test_valid_plan_parses_to_tasks_and_waves(self):
+        result = vb.lint_text(THREE)
+        self.assertEqual(result["flags"], [])
+        self.assertEqual([t["id"] for t in result["tasks"]], ["T1", "T2", "T3"])
+        self.assertEqual(result["waves"], [["T1", "T2"], ["T3"]])
+        t2, t3 = result["tasks"][1], result["tasks"][2]
+        self.assertEqual(t2["files"], ["docs/greet guide.md"])
+        self.assertEqual((t3["needs"], t3["consumes"], t3["effort"]), (["T1"], ["greet"], "high"))
+        self.assertEqual(t3["do"], "Call greet().\nKeep it short.")
+        self.assertEqual((result["goal"], result["suite"]), ("Add a greeting.", OK))
+        self.assertEqual(result["est_agents"], 3 + 2 + 2)  # tasks + waves (gates) + start + review
+
+    def test_a_task_heading_inside_a_code_fence_is_do_text(self):
+        inner = "Show an example:\n```markdown\n## T2: inner\nRun: python -m bad\n```\n~~~\n## T9: tilde\n~~~\nDone."
+        result = vb.lint_text(plan(block("T1", do=inner), block("T2", files="src/b.py")))
+        self.assertEqual(result["flags"], [])
+        self.assertEqual([t["id"] for t in result["tasks"]], ["T1", "T2"])
+        t1 = result["tasks"][0]
+        self.assertEqual((t1["run"], t1["title"]), (OK, "Step"))
+        self.assertEqual(t1["do"], inner)
+
+    def test_a_fence_left_open_is_flagged_not_silently_swallowing_tasks(self):
+        result = vb.lint_text(plan(block("T1", do="Show an example:\n```python\nprint('hi')"), block("T2", files="src/b.py")))
+        self.assertEqual([t["id"] for t in result["tasks"]], ["T1"])  # T2 is read as T1's Do text
+        self.assertEqual([(f["kind"], f["task"]) for f in result["flags"]], [("open-fence", "T1")])
+        self.assertFalse(result["ok"])
+        self.assertEqual(set(result["flags"][0]), {"kind", "task", "detail"})
+
+    def test_each_defect_raises_one_named_flag(self):
+        cases = {
+            "missing-field": plan(block("T1", run=None)),
+            "unknown-need": plan(block("T1", needs="T9")),
+            "later-need": plan(block("T1", needs="T2"), block("T2")),
+            "duplicate-id": plan(block("T1"), block("T1", files="src/b.py")),
+            "unproduced": plan(block("T1", consumes="greet")),
+            "placeholder": plan(block("T1", do="TBD")),
+            "bad-path": plan(block("T1", files="C:/elsewhere/a.py")),
+            "bad-effort": plan(block("T1", effort="max")),
+            "missing-header": plan(block("T1"), header="Goal: x"),
+        }
+        for kind, text in cases.items():
+            with self.subTest(kind):
+                self.assertEqual(self.kinds(text), [kind])
+        for text in (plan(block("T1", needs="T2"), block("T2", needs="T1")),  # a cycle always has a later need
+                     plan(block("T1", files="../out.py")), plan(block("T1", files="src/*.py"))):
+            self.assertEqual(len(self.kinds(text)), 1, text)
+
+    def test_consumes_must_come_from_a_needed_task(self):
+        sibling = plan(block("T1", produces="greet"), block("T2", consumes="greet"))
+        self.assertEqual(self.kinds(sibling), ["unproduced"])
+        chain = plan(block("T1", produces="greet"), block("T2", needs="T1"), block("T3", needs="T2", consumes="greet"))
+        self.assertEqual(self.kinds(chain), [])
+
+    def test_shared_files_and_width_split_waves(self):
+        shared = vb.lint_text(plan(block("T1", files="src/a.py"), block("T2", files="src/a.py, src/b.py"), block("T3")))
+        self.assertEqual(shared["waves"], [["T1", "T3"], ["T2"]])
+        seven = vb.lint_text(plan(*(block(f"T{i}") for i in range(1, 8))))
+        self.assertEqual([len(w) for w in seven["waves"]], [6, 1])
+        self.assertEqual(seven["est_agents"], 7 + 2 + 2)
+        self.assertEqual(len(vb.lint_text(plan(*(block(f"T{i}") for i in range(1, 8))), width=3)["waves"]), 3)
+        many = plan(*(block(f"T{i}") for i in range(1, 14)))
+        self.assertEqual(self.kinds(many), ["too-many-tasks"])
+
+
+class RepoCase(unittest.TestCase):
+    """A throwaway git repository on main with one commit, in a path with a space and non-ASCII letters."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="vafer bü "))
+        self.repo = self.tmp / "repo ş"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.name", "VAFER Test")
+        git(self.repo, "config", "user.email", "test@example.invalid")
+        self.write("README.md", "hello\n")
+        git(self.repo, "add", "README.md")
+        git(self.repo, "commit", "-q", "-m", "init")
+        self.run = self.repo / ".vafer" / "build" / "2026-12-04-greet"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, rel, text):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def cli(self, *args):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = vb.main([str(a) for a in args])
+        return code, json.loads(buf.getvalue())
+
+    def start(self, text=THREE):
+        self.run.mkdir(parents=True, exist_ok=True)
+        (self.run / "plan.md").write_text(text, encoding="utf-8")
+        return self.cli("start", self.run, self.run / "plan.md", self.repo)
+
+    def ledger(self):
+        return [json.loads(line) for line in (self.run / "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def committed(self, rev="HEAD"):
+        return git(self.repo, "show", "--name-only", "--format=", rev).splitlines()
+
+
+class StartTest(RepoCase):
+    def test_dirty_tree_is_refused(self):
+        self.write("README.md", "changed\n")
+        code, out = self.start()
+        self.assertEqual((code, out["ok"]), (2, False))
+        self.assertIn("README.md", out["error"])
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+
+    def test_start_on_main_creates_branch_and_records_base(self):
+        head = git(self.repo, "rev-parse", "HEAD")
+        code, out = self.start()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["branch"], "vafer-build/2026-12-04-greet")
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "vafer-build/2026-12-04-greet")
+        self.assertEqual(json.loads((self.run / "run.json").read_text(encoding="utf-8"))["base"], head)
+        self.assertEqual(out["waves"], [["T1", "T2"], ["T3"]])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # the run folder is git-ignored
+
+    def test_lint_flags_stop_start(self):
+        code, out = self.start(plan(block("T1", do="TODO")))
+        self.assertEqual((code, out["ok"]), (1, False))
+        self.assertEqual([f["kind"] for f in out["flags"]], ["placeholder"])
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+
+    def test_resume_skips_passed_tasks_whose_commit_is_still_in_history(self):
+        self.start()
+        self.write("src/t1.py", "x = 1\n")
+        self.cli("gate", self.run, "--tasks", "T1")
+        code, out = self.start()
+        self.assertEqual((code, out["done"]), (0, ["T1"]))
+        self.assertEqual(out["waves"], [["T2", "T3"]])
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+        code, out = self.start()
+        self.assertEqual((code, out["done"]), (0, []))
+        self.assertEqual(out["waves"], [["T1", "T2"], ["T3"]])
+
+    def test_untracked_bytecode_does_not_block_start_but_a_tracked_pyc_does(self):
+        self.write("pkg/__pycache__/x.pyc", "cache\n")
+        self.write("pkg/y.pyc", "cache\n")
+        code, out = self.start()
+        self.assertEqual(code, 0, out)
+        git(self.repo, "add", "-f", "pkg/y.pyc")
+        git(self.repo, "commit", "-q", "-m", "tracked pyc")
+        self.write("pkg/y.pyc", "changed\n")
+        code, out = self.start()
+        self.assertEqual(code, 2)
+        self.assertIn("pkg/y.pyc", out["error"])
+
+    def test_resume_on_another_branch_is_refused(self):
+        self.start()
+        git(self.repo, "switch", "-q", "main")
+        code, out = self.start()
+        self.assertEqual(code, 2)
+        self.assertIn("vafer-build/2026-12-04-greet", out["error"])
+
+
+class GateTest(RepoCase):
+    def test_pass_commits_only_declared_files_and_reports_stray(self):
+        self.start()
+        self.write("src/t1.py", "x = 1\n")
+        self.write("stray.txt", "not declared\n")
+        self.write("staged.txt", "staged by an implementer\n")
+        git(self.repo, "add", "staged.txt")
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.committed(), ["src/t1.py"])
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "T1: Write greet")
+        self.assertEqual(sorted(out["stray"]), ["staged.txt", "stray.txt"])
+        line = self.ledger()[-1]
+        self.assertEqual((line["task"], line["status"], line["exit"]), ("T1", "pass", 0))
+        self.assertEqual(line["commit"], git(self.repo, "rev-parse", "HEAD"))
+
+    def test_fail_records_log_tail_and_makes_no_commit(self):
+        self.start(plan(block("T1", run=FAIL), block("T2")))
+        head = git(self.repo, "rev-parse", "HEAD")
+        self.write("src/t1.py", "x = 1\n")
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T1,T2")
+        self.assertEqual(code, 1)
+        self.assertEqual((out["failed"], out["passed"]), (["T1"], ["T2"]))
+        t1 = out["results"][0]
+        self.assertEqual((t1["status"], t1["exit"], t1["commit"]), ("fail", 3, None))
+        self.assertIn("çalıştı", t1["tail"])
+        self.assertIn("çalıştı", (self.run / "logs" / "T1.log").read_text(encoding="utf-8"))
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD~1"), head)  # only T2 committed
+        self.assertIn("src/t1.py", git(self.repo, "status", "--porcelain"))
+
+    def test_timeout_and_failing_commit_hook_are_fails(self):
+        self.start(plan(block("T1", run='python -c "import time; time.sleep(30)"'), block("T2")))
+        hook = self.repo / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho hook says no\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        head = git(self.repo, "rev-parse", "HEAD")
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T1,T2", "--timeout", "2")
+        self.assertEqual((code, out["failed"]), (1, ["T1", "T2"]))
+        self.assertEqual([r.get("reason") for r in out["results"]],
+                         ["timeout", "git add or commit failed; see the log"])
+        self.assertLess(out["results"][0]["seconds"], 20)
+        self.assertIn("hook says no", out["results"][1]["tail"])
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+
+    def test_a_pass_that_changed_no_declared_file_is_a_fail(self):
+        self.start(plan(block("T1", files="src"), block("T2")))  # a folder in Files slips past lint
+        self.write("src/t1.py", "x = 1\n")
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T1,T2")
+        self.assertEqual((code, out["failed"], out["passed"]), (1, ["T1"], ["T2"]))
+        self.assertIn("no declared file changed", out["results"][0]["reason"])
+        commit = out["results"][1]["commit"]
+        code, out = self.cli("gate", self.run, "--tasks", "T2")  # a rerun after a lost gate report keeps the pass
+        self.assertEqual((code, out["results"][0]["commit"]), (0, commit))
+
+    def test_run_skips_bytecode_and_untracked_cache_is_not_stray(self):
+        run = "python -c \"import os,sys; sys.exit(0 if os.environ.get('PYTHONDONTWRITEBYTECODE') == '1' else 5)\""
+        self.start(plan(block("T1", run=run), block("T2")))
+        self.write("src/t1.py", "x = 1\n")
+        self.write("pkg/__pycache__/x.pyc", "cache\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual((code, out["passed"]), (0, ["T1"]), out)
+        self.assertEqual(out["stray"], [])
+
+    def test_gate_refuses_on_another_branch_and_unknown_task(self):
+        self.start()
+        self.assertEqual(self.cli("gate", self.run, "--tasks", "T9")[0], 2)
+        git(self.repo, "switch", "-q", "main")
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual(code, 2)
+        self.assertFalse((self.run / "ledger.jsonl").exists())
+
+
+class PackageStatusTest(RepoCase):
+    def build_one(self, text=None):
+        self.start(text or plan(block("T1", files="src/greet.py"), block("T2")))
+        self.write("src/greet.py", "def greet():\n    return 'hi'\n\n\nprint(greet())\n")
+        self.cli("gate", self.run, "--tasks", "T1")
+
+    def test_package_writes_diff_and_runs_suite(self):
+        self.build_one()
+        code, out = self.cli("package", self.run)
+        self.assertEqual(code, 0, out)
+        patch = (self.run / "diff.patch").read_text(encoding="utf-8")
+        self.assertIn("+++ b/src/greet.py", patch)
+        self.assertEqual((out["suite"]["exit"], out["commits"]), (0, 1))
+        self.assertTrue((self.run / "logs" / "suite.log").is_file())
+
+    def test_package_refuses_empty_range_and_foreign_head(self):
+        self.write("other.txt", "x\n")
+        git(self.repo, "add", "other.txt")
+        git(self.repo, "commit", "-q", "-m", "other")
+        self.start()
+        self.assertEqual(self.cli("package", self.run)[0], 2)  # base == HEAD
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")  # HEAD is now behind base
+        self.assertEqual(self.cli("package", self.run)[0], 2)
+
+    def test_status_rebuilds_from_ledger_and_git(self):
+        self.build_one(plan(block("T1", files="src/greet.py"), block("T2", run=FAIL), block("T3", needs="T2")))
+        self.cli("gate", self.run, "--tasks", "T2")
+        self.cli("gate", self.run, "--tasks", "T2")  # second failure parks T2; T3 never ran
+        (self.run / "agent.json").write_text('{"done": ["T1", "T2", "T3"]}', encoding="utf-8")
+        self.cli("package", self.run)
+        finding = {"file": "src/greet.py", "line": 2, "severity": "low", "claim": "a", "evidence": "e"}
+        review = {"findings": [finding, dict(finding, severity="high", claim="b"),
+                               dict(finding, line=400), dict(finding, file="README.md", line=1)], "declined": []}
+        (self.run / "review.json").write_text(json.dumps(review), encoding="utf-8")
+        code, out = self.cli("status", self.run)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["done"], out["parked"], out["skipped"]), (["T1"], ["T2"], ["T3"]))
+        self.assertEqual(len(out["findings"]), 1)
+        self.assertEqual((out["findings"][0]["severity"], out["dropped"]), ("high", 2))
+        self.assertIn("1/3", out["line"])
+
+    def test_status_holds_up_to_repo_diff_config_a_dirty_suite_and_a_malformed_review(self):
+        git(self.repo, "config", "diff.noprefix", "true")
+        git(self.repo, "config", "color.ui", "always")
+        self.build_one()
+        self.write("helper.py", "x = 1\n")  # the suite can pass on a file the branch does not hold
+        out = self.cli("package", self.run)[1]
+        self.assertEqual(out["suite"]["uncommitted"], ["helper.py"])
+        self.assertNotIn("\x1b", (self.run / "diff.patch").read_text(encoding="utf-8"))
+        finding = {"file": "src/greet.py", "line": 2, "severity": "low", "claim": "a", "evidence": "e"}
+        (self.run / "review.json").write_text(json.dumps({"findings": [finding]}), encoding="utf-8")
+        out = self.cli("status", self.run)[1]
+        self.assertEqual((len(out["findings"]), out["dropped"]), (1, 0))
+        self.assertIn("suite pass (1 uncommitted file in the tree)", out["line"])
+        for bad in ("[]", '{"findings": "none"}', '{"findings": ["src/greet.py:2 x"]}'):
+            (self.run / "review.json").write_text(bad, encoding="utf-8")
+            code, out = self.cli("status", self.run)
+            self.assertEqual((code, out["findings"]), (0, []), bad)
+
+    def test_status_counts_a_reset_commit_as_not_done_and_a_failed_suite_exits_1(self):
+        self.build_one(plan(block("T1", files="src/greet.py"), header=f"Goal: x\nSuite: {FAIL}"))
+        out = self.cli("package", self.run)[1]
+        self.assertEqual(out["suite"]["exit"], 3)
+        self.assertEqual(self.cli("status", self.run)[0], 1)
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+        self.assertEqual(self.cli("status", self.run)[1]["done"], [])
+
+
+class CliTest(RepoCase):
+    def test_cli_prints_one_utf8_json_object(self):
+        (self.tmp / "plan ü.md").write_text(plan(block("T1", "Selamlama ğ")), encoding="utf-8")
+        out = subprocess.run([sys.executable, str(SCRIPT), "lint", str(self.tmp / "plan ü.md")], capture_output=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout.decode("utf-8"))["tasks"][0]["title"], "Selamlama ğ")
+        missing = subprocess.run([sys.executable, str(SCRIPT), "lint", str(self.tmp / "none.md")], capture_output=True)
+        self.assertEqual((missing.returncode, json.loads(missing.stdout)["ok"]), (2, False))
+
+
+class HygieneTest(unittest.TestCase):
+    def test_script_size_and_stdlib_only(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.splitlines()), MAX_SCRIPT_LINES)
+        names = set()
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import):
+                names |= {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                names.add(node.module.split(".")[0])
+        self.assertEqual(names - STDLIB, set())
+        for word in ('"--no-verify"', '"push"', '"--force"', '"-f"'):  # git arguments the script never passes
+            self.assertNotIn(word, text)
+
+    def test_plan_format_is_short_and_plain(self):
+        text = (SKILL_DIR / "references" / "plan-format.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.split()), MAX_FORMAT_WORDS)
+        self.assertIsNone(EMPHATIC.search(text))
+        example = re.search(r"```\w*\n(.*?)```", text, re.S).group(1)
+        self.assertEqual(vb.lint_text(example)["flags"], [])
+
+
+WORKFLOW = SKILL_DIR / "workflows" / "build.js"
+HARNESS = REPOSITORY / "tests" / "build_harness.js"
+MAX_WORKFLOW_LINES = 250
+MAX_SKILL_WORDS = 600
+MAX_DESCRIPTION_CHARS = 450
+ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
+ARGS = {"plan": "C:\\r\\run\\plan.md", "repo": "C:/r", "run": "C:/r/run/", "script": "C:/s/vafer_build.py"}
+START = {**vb.lint_text(THREE), "run": "C:/r/run", "repo": "C:/r", "branch": "vafer-build/run", "created_branch": True,
+         "base": "b4se", "done": []}
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class WorkflowTest(unittest.TestCase):
+    def play(self, **scenario):
+        scenario.setdefault("args", ARGS)
+        scenario.setdefault("start", START)
+        out = subprocess.run(["node", str(HARNESS), str(WORKFLOW), json.dumps(scenario)], capture_output=True,
+                             text=True, encoding="utf-8", check=True)
+        return json.loads(out.stdout)
+
+    def labels(self, played):
+        return [c["label"] for c in played["calls"]]
+
+    def test_all_pass_runs_one_agent_per_stage_with_explicit_efforts(self):
+        played = self.play()
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "impl:T3", "gate:w2", "review"])
+        efforts = {c["label"]: c["effort"] for c in played["calls"]}
+        self.assertEqual(efforts, {"start": "low", "impl:T1": "medium", "impl:T2": "medium", "gate:w1": "low",
+                                   "impl:T3": "high", "gate:w2": "low", "review": "high"})
+        result = played["result"]
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["agents"], START["est_agents"])  # the count announced before launch
+        self.assertEqual((result["done"], result["parked"], result["skipped"]), (["T1", "T2", "T3"], [], []))
+        self.assertEqual(len(result["rulings"]), 3)
+        self.assertEqual(result["status"], 'python "C:/s/vafer_build.py" status "C:/r/run"')
+        self.assertTrue(all(c.get("model") is None for c in played["calls"]))
+
+    def test_briefs_carry_the_script_commands(self):
+        calls = {c["label"]: c["prompt"] for c in self.play()["calls"]}
+        self.assertIn('python "C:/s/vafer_build.py" start "C:/r/run" "C:/r/run/plan.md" "C:/r" --width 6', calls["start"])
+        self.assertIn('python "C:/s/vafer_build.py" gate "C:/r/run" --tasks T1,T2', calls["gate:w1"])
+        impl = calls["impl:T2"]
+        for part in ("docs/greet guide.md", OK, "Do not commit", "src/t1.py"):  # src/t1.py: the sibling's file
+            self.assertIn(part, impl)
+        self.assertIn("greet", calls["impl:T3"])  # Consumes reaches the brief
+        self.assertIn('python "C:/s/vafer_build.py" package "C:/r/run"', calls["review"])
+        self.assertIn("C:/r/run/review.json", calls["review"])
+
+    def test_failed_gate_gets_one_fixer_then_a_regate(self):
+        played = self.play(gateFails={"T1": 1}, stray=["src/t1.py", "notes.txt"])
+        self.assertEqual(played["result"]["stray"], ["notes.txt"])  # a declared file is not stray
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "fix:T1", "regate:w1",
+                                               "impl:T3", "gate:w2", "review"])
+        calls = {c["label"]: c for c in played["calls"]}
+        self.assertEqual((calls["fix:T1"]["effort"], calls["regate:w1"]["effort"]), ("high", "low"))
+        self.assertIn("--tasks T1", calls["regate:w1"]["prompt"])
+        self.assertIn("run/logs/T1.log", calls["fix:T1"]["prompt"])
+        self.assertEqual(played["result"]["done"], ["T1", "T2", "T3"])
+
+    def test_a_second_fail_parks_the_task_and_skips_its_dependents(self):
+        played = self.play(gateFails={"T1": 2})
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "fix:T1", "regate:w1", "review"])
+        result = played["result"]
+        self.assertEqual((result["done"], result["parked"], result["skipped"]), (["T2"], ["T1"], ["T3"]))
+        self.assertTrue(result["ok"])
+        shared = vb.lint_text(plan(block("T1", files="src/a.py"), block("T2", files="src/a.py, src/b.py")))
+        played = self.play(start={**START, **shared}, gateFails={"T1": 2})  # T2 would commit T1's half-done edits
+        self.assertNotIn("impl:T2", self.labels(played))
+        self.assertEqual((played["result"]["parked"], played["result"]["skipped"]), (["T1"], ["T2"]))
+
+    def test_an_implementer_that_fails_goes_straight_to_the_fixer(self):
+        for scenario in ({"fail": ["impl:T2"]}, {"blocked": ["impl:T2"]}):
+            played = self.play(**scenario)
+            gate = next(c["prompt"] for c in played["calls"] if c["label"] == "gate:w1")
+            self.assertIn("--tasks T1\n", gate)
+            self.assertEqual(self.labels(played)[4:6], ["fix:T2", "regate:w1"], scenario)
+            self.assertEqual(played["result"]["done"], ["T1", "T2", "T3"])
+
+    def test_start_problems_stop_the_run_before_any_implementer(self):
+        flagged = self.play(start={**START, "ok": False, "flags": [{"kind": "placeholder", "task": "T1", "detail": "x"}]})
+        self.assertEqual((self.labels(flagged), flagged["result"]["ok"]), (["start"], False))
+        self.assertEqual(flagged["result"]["flags"][0]["kind"], "placeholder")
+        self.assertFalse(self.play(start=None)["result"]["ok"])
+        refused = self.play(start={"ok": False, "error": "working tree has uncommitted changes"})
+        self.assertIn("uncommitted", refused["result"]["error"])
+        self.assertEqual(self.play(args={"plan": "p"})["result"]["ok"], False)
+
+    def test_a_gate_refusal_stops_the_run_with_what_it_has(self):
+        result = self.play(gateError="HEAD is not on vafer-build/run")["result"]
+        self.assertFalse(result["ok"])
+        self.assertIn("HEAD is not on", result["error"])
+        self.assertEqual((result["branch"], result["done"]), ("vafer-build/run", []))
+
+    def test_limits_and_review_switch_shrink_the_run(self):
+        played = self.play(args={**ARGS, "limits": {"wave_width": 1, "tasks": 2}, "review": False})
+        self.assertIn("--width 1", played["calls"][0]["prompt"])
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1"])
+        self.assertEqual((played["result"]["done"], played["result"]["dropped"]), (["T1", "T2"], ["T3"]))
+        resumed = self.play(start={**START, "done": ["T1"], "tasks": START["tasks"][1:], "waves": [["T2", "T3"]]})
+        self.assertEqual(self.labels(resumed), ["start", "impl:T2", "impl:T3", "gate:w1", "review"])
+        self.assertEqual(resumed["result"]["done"], ["T1", "T2", "T3"])
+        finished = self.play(start={**START, "done": ["T1", "T2", "T3"], "tasks": [], "waves": [], **vb.estimate(0, 0)})
+        self.assertEqual(finished["result"]["agents"], vb.estimate(0, 0)["est_agents"])  # no review when nothing is left
+
+
+class SkillHygieneTest(unittest.TestCase):
+    def split_skill(self):
+        _, frontmatter, body = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)
+        return frontmatter, body
+
+    def test_frontmatter(self):
+        fields = {m[1]: m[2].strip() for m in re.finditer(r"^([A-Za-z][\w-]*):(.*)$", self.split_skill()[0], re.M)}
+        self.assertLessEqual(set(fields), ALLOWED_FRONTMATTER)
+        self.assertEqual(fields["name"], "build")
+        self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
+
+    def test_skill_is_short_plain_and_names_real_files(self):
+        body = self.split_skill()[1]
+        self.assertLessEqual(len(body.split()), MAX_SKILL_WORDS)
+        for path in (SKILL_DIR / "SKILL.md", WORKFLOW):
+            self.assertEqual(EMPHATIC.findall(path.read_text(encoding="utf-8")), [], path.name)
+        for rel in re.findall(r"\b((?:references|scripts|workflows)/[\w.-]+)", body):
+            self.assertTrue((SKILL_DIR / rel).is_file(), rel)
+        for part in ("workflows/build.js", "references/plan-format.md", "scripts/vafer_build.py", " lint ", " status ",
+                     "resumeFromRunId"):
+            self.assertIn(part, body)
+
+    def test_workflow_budget(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        self.assertTrue(source.startswith("export const meta = {"))
+        self.assertLessEqual(len(source.splitlines()), MAX_WORKFLOW_LINES)
+        for banned in ("Date.now", "Math.random", "new Date()"):
+            self.assertNotIn(banned, source)
+
+
+if __name__ == "__main__":
+    unittest.main()

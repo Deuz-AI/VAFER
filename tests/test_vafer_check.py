@@ -1,4 +1,4 @@
-"""Offline tests for skills/vafer-research/scripts/vafer_check.py."""
+"""Offline tests for skills/research/scripts/vafer_check.py."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from decimal import Decimal
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPOSITORY / "skills" / "vafer-research" / "scripts"))
+SKILL_DIR = REPOSITORY / "skills" / "research"
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
 import vafer_check as vc  # noqa: E402
 
 URL1 = "https://www.epdk.gov.tr/tarifeler"
@@ -84,6 +85,11 @@ class NumberTests(unittest.TestCase):
                          [Decimal(12300000), Decimal(2500000000), Decimal(100000)])
         self.assertEqual(values("1.2 million and 3 thousand"), [Decimal(1200000), Decimal(3000)])
         self.assertEqual(values("5 bina, the bin"), [Decimal(5)])
+
+    def test_figures_next_to_cjk_text(self):
+        self.assertEqual(values("从2024年的3.6GWh"), [Decimal(2024), Decimal("3.6")])
+        self.assertEqual(values("令和5年 와 2024년"), [Decimal(5), Decimal(2024)])
+        self.assertEqual(values("abc12 x3 β4 д5"), [])  # Latin, Greek and Cyrillic letters still block
 
 
 class SentenceTests(unittest.TestCase):
@@ -216,6 +222,20 @@ class CheckTests(RunCase):
         result = self.check()
         self.assertEqual(self.kinds(), [])
         self.assertEqual(result["matched"], 3)
+
+    def test_cjk_source_and_dotted_dates_match(self):
+        self.page(URL1, "储能占比57.7%，2026年4月21日发布。Resmî Gazete 15.07.2025 tarihli.")
+        self.report("Pay %57,7 [1]. Yayın 21 Nisan 2026 [1]. Karar 15 Temmuz 2025 [1].")
+        result = self.check()
+        self.assertEqual(self.kinds(), [])
+        self.assertEqual((result["matched"], result["figures"]), (5, 5))
+
+    def test_dotted_date_is_split_on_the_source_side_only(self):
+        self.page(URL1, "Tarih 15.07.2025.")
+        self.report("Tarih 15.07.2025 [1]. Oran 15,07 [1].")
+        self.check()
+        self.assertEqual(self.kinds(), [])
+        self.assertEqual([n.text for n in vc.numbers("15.07.2025")], ["15.07"])  # report side unchanged
 
     def test_uncited_table_row_is_low_severity(self):
         self.page(URL1, "Fiyat 2,61 TL")
@@ -436,6 +456,85 @@ class FetchTests(RunCase):
         snaps = vc.load_snapshots(self.run)
         self.assertEqual(list(snaps), ["example.org/u16"])
         self.assertIn("Çalışma ücreti 7,25 TL", snaps["example.org/u16"])
+
+
+ISKI, ASKI = "https://www.iski.istanbul/tarifeler", "https://www.aski.gov.tr/tarife"
+SOURCE_LINE = "[1] Title — Publisher, year. URL"  # the format briefs.md gives researchers
+
+
+class BriefedRunTests(RunCase):
+    """A run folder laid out as SKILL.md and briefs.md describe; vafer_assemble must accept it."""
+
+    def setUp(self):
+        super().setUp()
+        for url, text in ((ISKI, "2026 yılı konut tarifesi: 34,50 TL/m³."), (ASKI, "2026 tarifesi 41,20 TL/m³.")):
+            self.page(url, text)
+        self.note(f'- İSKİ 2026 — "2026 yılı konut tarifesi: 34,50 TL/m³" {ISKI} (opened 2026-12-04; official)\n')
+        self.note(f'- ASKİ 2026 — "2026 tarifesi 41,20 TL/m³" {ASKI} (opened 2026-12-04; official)\n', "s2.md")
+        self.part("sections/s1.md", "## İstanbul\n\nİSKİ'nin 2026 konut tarifesi metreküp başına 34,50 TL [1].",
+                  (ISKI,))
+        self.part("sections/s2.md", "## Ankara\n\nASKİ 2026'da metreküp başına 41,20 TL istiyor [1].", (ASKI,))
+        self.part("front.md", "# Su tarifeleri\n\nAnkara'da su İstanbul'dan pahalı: 41,20 TL'ye karşı 34,50 TL "
+                  "[1, 2].\n\n## Bir bakışta\n\n| Şehir | TL/m³ |\n|---|---|\n| İstanbul | 34,50 [2] |\n"
+                  "| Ankara | 41,20 [1] |", (ASKI, ISKI))
+        self.part("back.md", "## Ayrışan kaynaklar\n\nYok.\n\n## Bilinmeyenler\n\nİzmir tarifesi bulunamadı.", ())
+        (self.run / "evidence.md").write_text("Claude Code | WebSearch | shell+python+network | subagents | files\n\n"
+                                              "Source check: pending\nSource mix: pending\n", encoding="utf-8")
+
+    def part(self, name, body, urls):
+        sources = "".join(f"\n{SOURCE_LINE.replace('[1]', f'[{n}]').replace('URL', u)}" for n, u in enumerate(urls, 1))
+        path = self.run / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(body + ("\n\n## Sources\n" + sources if urls else "") + "\n", encoding="utf-8")
+
+    def cli(self, *args):
+        import contextlib
+        import vafer_assemble
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = vafer_assemble.main([str(a) for a in args])
+        return code, out.getvalue()
+
+    def test_briefs_and_skill_give_this_layout(self):
+        refs = SKILL_DIR / "references"
+        briefs, skill = (refs / "briefs.md").read_text(encoding="utf-8"), (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        for phrase in (SOURCE_LINE, '"## Sources"', 'starting with the line "## {title}"',
+                       "scripts/vafer_assemble.py fetch {run} ", "scripts/vafer_assemble.py lint {run} {id}"):
+            self.assertIn(phrase, briefs)
+        self.assertNotIn("renumber", briefs + skill)
+        for phrase in ("front.md", "back.md", "scripts/vafer_assemble.py build <run> --order ",
+                       "scripts/vafer_assemble.py check <run>"):
+            self.assertIn(phrase, skill)
+
+    def test_lint_build_and_check_accept_the_run(self):
+        self.assertEqual(self.cli("lint", self.run, "s1"), (0, "lint: clean\n"))
+        code, out = self.cli("build", self.run, "--order", "s1,s2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("no warnings", out.splitlines(), out)
+        report = (self.run / "report.md").read_text(encoding="utf-8")
+        self.assertEqual(report.count("## Sources"), 0)
+        self.assertIn(f"## Kaynaklar\n\n[1] Title — Publisher, year. {ASKI}\n[2] Title — Publisher, year. {ISKI}\n",
+                      report)
+        self.assertIn("34,50 TL [2].", report)
+        code, out = self.cli("check", self.run)
+        self.assertEqual(code, 0, out)
+        self.assertIn("no open flags", out.splitlines(), out)
+        evidence = (self.run / "evidence.md").read_text(encoding="utf-8")
+        self.assertIn("Source check: script, page snapshots — 8 of 8 figures matched", evidence)
+        self.assertNotIn("pending", evidence)
+
+    def test_edit_guard_on_a_section_file(self):
+        before, after = self.run / "before-edit" / "s1.md", self.run / "sections" / "s1.md"
+        before.parent.mkdir()
+        shutil.copyfile(after, before)
+        text = after.read_text(encoding="utf-8")
+        cases = {"İSKİ 2026'da metreküp için 34,50 TL alıyor [1].": 0, "İSKİ 2026'da metreküp için 34,90 TL alıyor [1].": 1}
+        for sentence, code in cases.items():
+            after.write_text(text.replace("İSKİ'nin 2026 konut tarifesi metreküp başına 34,50 TL [1].", sentence),
+                             encoding="utf-8")
+            with self.subTest(sentence=sentence):
+                self.assertEqual(vc.main(["diff", str(before), str(after)]), code)
+        self.assertIn("no warnings", self.cli("build", self.run)[1].splitlines())  # before-edit/ is not read
 
 
 if __name__ == "__main__":

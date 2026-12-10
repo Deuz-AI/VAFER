@@ -11,13 +11,14 @@ Open evidence.md with one line: host; search mode; shell, Python and network; su
 - WebSearch returns titles, URLs and short written summaries. Summaries are leads, not receipts: open the page. An interactive session has 200 searches, shared with subagents.
 - When the skill itself runs inside a subagent, the harness may refuse new files whose names start with report; write the draft under another name and rename it with the shell.
 - WebFetch returns a small model's answer about the page, not the page. Outside a short list of documentation sites it caps quotes at 125 characters and paraphrases the rest. It reads at most 100,000 characters, decodes every page as UTF-8 (so windows-1254 Turkish pages arrive garbled), splits table rows into cells and cannot read PDFs. Use it to find and skim; take receipts from snapshots.
-- Snapshots: `python scripts/vafer_check.py fetch` through Bash, one batch per researcher. If a page fails (refused, empty, boilerplate from a JavaScript-only site, or a .doc file), read it once with WebFetch and mark its receipts unverified rather than dropping them.
+- Snapshots: `python <skill folder>/scripts/vafer_assemble.py fetch` through Bash, one batch per researcher. If a page fails (refused, empty, boilerplate from a JavaScript-only site, or a .doc file), read it once with WebFetch and mark its receipts unverified rather than dropping them.
 - Spawn fresh `general-purpose` subagents with the Agent tool; several calls in one message run in parallel. If they run in the background, integrate each result as it arrives instead of waiting for all.
 - A user or managed setting can deny WebSearch or WebFetch for every agent. Then there is no web search: reply that the setting blocks research and name it.
 - Headless `claude -p` needs a permission mode that allows the web tools.
 
 ## Codex
 
+- Codex finds this skill as a folder copied into `.agents/skills/research/` and calls it `$research`. The `vafer:research` name exists only in the Claude Code plugin.
 - web_search reads a cached index by default. Live results need `codex --search` or web_search = "live". For recent topics, test the mode up front with a dated query and state it in the host line; in cached mode, mark volatile receipts "as indexed".
 - Opened pages arrive as line windows. Copy receipt spans from the window; a window is normal, not a broken capture.
 - Codex spawns subagents when asked in plain words: "spawn one researcher per assignment, wait for all, then integrate their summaries". Subagents inherit the sandbox and approval settings; under `codex exec`, any action that needs a new approval fails.
@@ -34,7 +35,7 @@ Pick a mode at the start, update it when a researcher replies NO_WEB, and name i
 
 - **A, full:** search, subagents with web access, writable folder, shell with network.
 - **B, subagents without web:** search yourself, then give each researcher 5–10 URLs to read instead of queries.
-- **C, no subagents:** run the briefs yourself in sequence (see the Variants section of briefs.md).
+- **C, no subagents:** run the briefs yourself in sequence, editor passes included (see the Variants section of briefs.md). The tier line then says no agents, and the run takes longer.
 - **D, no file writes:** keep the plan and notes in the conversation, put receipts inline, re-open up to ten headline claims, and deliver the report in chat.
 
 ## Older VAFER folders
