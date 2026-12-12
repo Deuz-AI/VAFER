@@ -1,22 +1,67 @@
 {
  "name": "judge ties",
- "about": "Does telling the judge to spread its numbers give fewer ties than the live judge brief? old.md is judgeBrief from skills/brainstorm/workflows/brainstorm.js for the novelty criterion, copied by hand; new.md adds one instruction that spreads the scores.",
+ "about": "Does telling the judge to spread its numbers make its scores cluster less than the live judge brief does? The 46 ideas come from the 'Bütün fikirler' section of a real vafer:brainstorm run (2026-12-04, new skills for VAFER), with the theme headings, the totals and six near-duplicates left out. old.md is judgeBrief from skills/brainstorm/workflows/brainstorm.js for the novelty criterion, copied by hand with that run's topic, goal and context (the topic without its folder path and its 'start without questions' line), and the inline idea list replaced by ideas.md; new.md adds one instruction that spreads the scores.",
  "fixture": "fixture",
  "task": "Read {RUN}/ideas.md. Give every idea a whole number from 1 to 5 for novelty and write {RUN}/scores.json in UTF-8 as {\"scores\": [{\"id\": <idea number>, \"score\": <1 to 5>, \"why\": \"<optional, at most 12 words>\"}], \"top\": [<ids of the 8 best ideas, best first>]}, one entry per idea. Work only inside {RUN}.",
  "arms": [
-  {"name": "control", "effort": "low"},
-  {"name": "old", "brief": "briefs/old.md", "effort": "low",
-   "source": {"file": "skills/brainstorm/workflows/brainstorm.js", "function": "judgeBrief", "criterion": "novelty"}},
-  {"name": "new", "brief": "briefs/new.md", "effort": "low"}
+  {
+   "name": "control",
+   "effort": "low"
+  },
+  {
+   "name": "old",
+   "brief": "briefs/old.md",
+   "effort": "low",
+   "source": {
+    "file": "skills/brainstorm/workflows/brainstorm.js",
+    "function": "judgeBrief",
+    "criterion": "novelty"
+   }
+  },
+  {
+   "name": "new",
+   "brief": "briefs/new.md",
+   "effort": "low"
+  }
  ],
  "reps": 5,
- "outputs": ["scores.json"],
- "metrics": [
-  {"name": "distinct", "kind": "json", "file": "scores.json", "path": "scores.*.score", "agg": "distinct",
-   "role": "target", "better": "higher", "pass": 4},
-  {"name": "scored", "kind": "json", "file": "scores.json", "path": "scores.*.id", "agg": "distinct",
-   "role": "guard", "better": "higher", "tolerance": 0}
+ "outputs": [
+  "scores.json"
  ],
- "compare": ["old", "new"],
+ "metrics": [
+  {
+   "name": "ties",
+   "kind": "json",
+   "file": "scores.json",
+   "path": "scores.*.score",
+   "agg": "mode_share",
+   "role": "target",
+   "better": "lower",
+   "pass": 0.4
+  },
+  {
+   "name": "stdev",
+   "kind": "json",
+   "file": "scores.json",
+   "path": "scores.*.score",
+   "agg": "stdev",
+   "role": "target",
+   "better": "higher"
+  },
+  {
+   "name": "scored",
+   "kind": "json",
+   "file": "scores.json",
+   "path": "scores.*.score",
+   "agg": "len",
+   "role": "guard",
+   "better": "higher",
+   "tolerance": 0
+  }
+ ],
+ "compare": [
+  "old",
+  "new"
+ ],
  "web": false
 }

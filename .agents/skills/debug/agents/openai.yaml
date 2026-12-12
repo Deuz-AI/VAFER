@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER Debug"
+  short_description: "Hataları yeniden üret ve kök nedenini belirle"
+  default_prompt: "$vafer:debug Bu hatayı yeniden üret ve nedenini açıkla. Kod değiştirme."

@@ -78,6 +78,43 @@ class MetricTest(Temp):
         self.write("bad.json", "{not json")
         self.assertIsNone(self.value(kind="json", file="bad.json", path="x"))
 
+    def agg(self, values, agg):
+        self.write("v.json", json.dumps({"rows": [{"score": v} for v in values]}))
+        return self.value(kind="json", file="v.json", path="rows.*.score", agg=agg)
+
+    def test_json_stdev_is_the_spread_of_the_values_and_0_when_they_are_equal(self):
+        self.assertEqual(self.agg([4, 4, 4, 4], "stdev"), 0)
+        self.assertAlmostEqual(self.agg([1, 3], "stdev"), 1)  # the spread of these values, not of a sample
+        self.assertAlmostEqual(self.agg([1, 2, 3, 4, 5], "stdev"), 2 ** 0.5)
+        self.assertEqual(self.agg([7], "stdev"), 0)
+        self.assertIsNone(self.agg([], "stdev"))
+
+    def test_json_range_is_max_minus_min(self):
+        self.assertEqual(self.agg([3, 1, 5, 2], "range"), 4)
+        self.assertEqual(self.agg([2.5, 2.5], "range"), 0)
+        self.assertIsNone(self.agg([], "range"))
+
+    def test_json_mode_share_is_the_share_of_the_most_common_value(self):
+        self.assertEqual(self.agg([1, 1, 2, 3], "mode_share"), 0.5)
+        self.assertEqual(self.agg([4, 4, 4, 4], "mode_share"), 1)
+        self.assertEqual(self.agg([1, 2, 3, 4, 5], "mode_share"), 0.2)
+        self.assertIsNone(self.agg([], "mode_share"))
+
+    def test_cmd_placeholders_name_the_spec_folder_the_python_and_the_clean_fixture(self):
+        spec = self.write("spec/spec.json", "{}")
+        self.write("spec/probe.py", "import sys\nprint(len(open(sys.argv[1], encoding='utf-8').readlines()))\n")
+        self.write("run/fixture/items.md", "1. stone\n2. leaf\n3. hill\n")
+        state = {"spec_file": spec.as_posix()}
+        places = ve.places(self.tmp / "run", state)
+        cmd = '{PYTHON} "{SPEC}/probe.py" "{FIXTURE}/items.md"'
+        self.assertEqual(ve.metric(self.tmp, {"kind": "cmd", "cmd": cmd}, {}, places), 3)
+        self.assertEqual(places["{SPEC}"], spec.parent.resolve().as_posix())
+        self.assertEqual(places["{FIXTURE}"], (self.tmp / "run" / "fixture").resolve().as_posix())
+        with mock.patch.object(ve.sys, "executable", "C:/Program Files/Python/python.exe"):
+            self.assertEqual(ve.places(self.tmp / "run", state)["{PYTHON}"], '"C:/Program Files/Python/python.exe"')
+        with mock.patch.object(ve.sys, "executable", "/usr/bin/python3"):
+            self.assertEqual(ve.places(self.tmp / "run", state)["{PYTHON}"], "/usr/bin/python3")
+
     def test_cmd_last_number_exit_code_and_timeout(self):
         self.write("n.txt", "x")
         self.assertEqual(self.value(kind="cmd", cmd=f'{PY} -c "print(3); print(\'got 41.5 ok\')"'), 41.5)
@@ -106,7 +143,7 @@ class PermutationTest(unittest.TestCase):
 class ScoreTest(Temp):
     """Three arms of five cells. Each cell writes out.json {"value": target, "kept": guard}."""
 
-    def prep(self, reps=5, control=True):
+    def prep(self, reps=5, control=True, extra=()):
         src = self.tmp / "src"
         self.write("src/fixture/items.md", "1. stone\n2. leaf\n")
         self.write("src/briefs/old.md", "Rank the items.\n")
@@ -120,7 +157,7 @@ class ScoreTest(Temp):
                             {"name": "kept", "kind": "json", "file": "out.json", "path": "kept", "role": "guard",
                              "better": "higher"},
                             {"name": "time", "kind": "minutes", "role": "guard", "better": "lower",
-                             "tolerance": 100}],
+                             "tolerance": 100}, *extra],
                 "compare": ["old", "new"]}
         self.write("src/spec.json", json.dumps(spec))
         code, out = run_main("prep", src / "spec.json", self.tmp / "run")
@@ -157,7 +194,7 @@ class ScoreTest(Temp):
         out, scores = self.score()
         self.assertEqual(out["verdict"], "ADOPT")
         self.assertEqual(scores["verdict"], "ADOPT")
-        self.assertEqual(out["line"], "vafer:eval ADOPT · value 3.0 → 8.0 (p 0.004) · 15/15 cells · control fails")
+        self.assertEqual(out["line"], "vafer:eval ADOPT · value 3 → 8 (p 0.004) · 15/15 cells · control fails")
         self.assertEqual(out["line"], ve.status_line(scores))
         self.assertEqual(scores["tests"]["value"]["p_better"], round(1 / 252, 6))
         self.assertEqual(scores["arms"]["new"]["metrics"]["value"]["mean"], 8)
@@ -166,6 +203,16 @@ class ScoreTest(Temp):
         self.assertEqual(scores["arms"]["old"]["metrics"]["time"]["mean"], 3)
         self.assertTrue(all(c["valid"] for c in scores["cells"].values()))
         self.assertTrue((self.run_dir / "eval.md").is_file())
+
+    def test_a_cmd_metric_in_the_spec_gets_its_placeholders_filled(self):
+        self.write("src/probe.py", "import sys\nprint(len(open(sys.argv[1], encoding='utf-8').readlines()) * 10)\n")
+        probe = {"name": "probe", "kind": "cmd", "cmd": '{PYTHON} "{SPEC}/probe.py" "{FIXTURE}/items.md"',
+                 "role": "guard", "better": "higher"}
+        self.prep(extra=[probe])
+        self.fill({"control": self.LOW, "old": self.LOW, "new": self.HIGH})
+        (self.run_dir / "fixture" / "items.md").write_text("1. stone\n2. leaf\n3. hill\n", encoding="utf-8")
+        _, scores = self.score()  # the clean copy is read, not the cell's two lines, so its third line counts
+        self.assertEqual({c["values"]["probe"] for c in scores["cells"].values()}, {30})
 
     def test_keep_old_when_the_difference_is_noise(self):
         self.prep()
@@ -184,13 +231,55 @@ class ScoreTest(Temp):
         self.assertFalse(scores["tests"]["time"]["broken"])
         self.assertIn("kept", out["line"])
 
-    def test_nothing_to_fix_when_the_control_passes(self):
+    def test_nothing_to_fix_when_the_control_passes_and_new_is_no_better_than_it(self):
         self.prep()
         self.fill({"control": [6, 7, 8, 9, 5], "old": self.LOW, "new": self.HIGH})
         out, scores = self.score()
         self.assertEqual(out["verdict"], "NOTHING TO FIX")
         self.assertEqual(scores["arms"]["control"]["metrics"]["value"]["pass_rate"], 0.8)
+        self.assertGreater(scores["tests"]["value"]["p_vs_control"], 0.05)
         self.assertTrue(out["line"].endswith("control passes"), out["line"])
+
+    def test_a_passing_control_does_not_stop_a_new_brief_that_beats_it(self):
+        self.prep()
+        self.fill({"control": [6] * 5, "old": [6] * 5, "new": [10, 11, 12, 13, 14]})
+        out, scores = self.score()
+        self.assertEqual(out["verdict"], "ADOPT", out)
+        self.assertEqual(scores["tests"]["value"]["p_vs_control"], round(1 / 252, 6))
+        self.assertNotIn("p_vs_control", scores["tests"]["kept"])  # only targets are tested against the control
+        self.assertIn("old is not better than the control on value", out["flags"])
+        self.assertIn("control passes", out["line"])
+        report = (self.run_dir / "eval.md").read_text(encoding="utf-8")
+        self.assertIn("| p worse | p vs control | broken |", report)
+        self.assertIn("| 0.003968 | 1.0 | 0.003968 | - |", report)  # p better, p worse, p vs control, broken
+
+    def test_no_control_flag_when_old_beats_the_control(self):
+        self.prep()
+        self.fill({"control": self.LOW, "old": self.HIGH, "new": self.HIGH})
+        out, _ = self.score()
+        self.assertFalse([f for f in out["flags"] if "control" in f], out["flags"])
+
+    def test_status_line_numbers_have_three_significant_digits(self):
+        for x, text in ((0.3522, "0.352"), (0.2826, "0.283"), (12.3456, "12.3"), (0, "0"), (671, "671"),
+                        (1234.2, "1234"), (3.0, "3"), (0.5, "0.5"), (None, "-"), (99.97, "100"), (0.00001234,
+                                                                                                 "0.0000123")):
+            with self.subTest(x):
+                self.assertEqual(ve.sig3(x), text)
+        self.prep()
+        self.fill({"control": self.LOW, "old": [0.3522] * 5, "new": [671] * 5})
+        out, _ = self.score()
+        self.assertIn("value 0.352 → 671 (p", out["line"])
+
+    def test_an_exit_code_metric_raises_no_spread_flag(self):
+        self.write("src/odd.py", "import json, sys\nsys.exit(int(json.load(open('out.json'))['value']) % 2)\n")
+        odd = {"name": "odd", "kind": "cmd", "cmd": '{PYTHON} "{SPEC}/odd.py"', "value": "exit", "role": "guard",
+               "better": "lower"}
+        self.prep(extra=[odd])
+        self.fill({"control": self.LOW, "old": [1, 9, 1, 9, 2], "new": self.HIGH})
+        out, scores = self.score()
+        self.assertGreater(scores["arms"]["old"]["metrics"]["odd"]["spread"], 0.3)
+        self.assertFalse([f for f in out["flags"] if f.startswith("spread") and "odd" in f], out["flags"])
+        self.assertTrue([f for f in out["flags"] if f.startswith("spread") and "old value" in f], out["flags"])
 
     def test_too_few_valid_cells(self):
         arms = self.prep()
@@ -252,7 +341,7 @@ class ScoreTest(Temp):
 class BudgetTest(unittest.TestCase):
     def test_script_stays_small_and_uses_only_the_standard_library(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertLessEqual(len(text.splitlines()), 380)
+        self.assertLessEqual(len(text.splitlines()), 540)  # 0.3 adds the test against the control and placeholders
         mods = set()
         for line in text.splitlines():
             if line.startswith("import "):

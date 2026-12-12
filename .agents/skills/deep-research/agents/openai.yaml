@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER Deep Research"
+  short_description: "Kapsamlı araştırma ve kaynak denetimi"
+  default_prompt: "$vafer:deep-research Konuyu derinlemesine araştırıp kanıtlarıyla raporla."

@@ -1,0 +1,17 @@
+{
+  "description": "Adds VAFER's routing note (hooks/routing.md) to the context of each new, cleared or compacted session.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}/hooks/routing.md\" 2>${null:-/dev/null}; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -19,9 +19,9 @@ WORKFLOW = SKILL_DIR / "workflows" / "eval.js"
 EXAMPLE = SKILL_DIR / "examples" / "judge-ties"
 ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
-MAX_SKILL_WORDS = 500
+MAX_SKILL_WORDS = 600  # 0.2 adds the judge metric and its pairs step to the text
 MAX_DESCRIPTION_CHARS = 450
-MAX_SCRIPT_LINES = 380
+MAX_SCRIPT_LINES = 540  # 0.3 adds the test against the control and the brief placeholders
 MAX_WORKFLOW_LINES = 200
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
@@ -33,7 +33,7 @@ def split_skill() -> tuple[str, str]:
 
 def run_cmd(*argv) -> tuple[int, dict]:
     proc = subprocess.run([sys.executable, *map(str, argv)], capture_output=True)
-    return proc.returncode, json.loads(proc.stdout.decode("utf-8"))
+    return proc.returncode, json.loads(proc.stdout.decode("utf-8").splitlines()[0])  # a start prints the task after
 
 
 class SkillHygieneTest(unittest.TestCase):
@@ -43,8 +43,9 @@ class SkillHygieneTest(unittest.TestCase):
         self.assertLessEqual(set(fields), ALLOWED_FRONTMATTER)
         self.assertEqual(fields["name"], "eval")
         self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
-        self.assertIn("/vafer:eval", fields["description"])
-        for part in ("suite: vafer", "module: eval", "version: 0.1.0"):
+        self.assertTrue(fields["description"].startswith("Use when "))  # the situation first, as in every skill
+        self.assertIn("prompt A/B", fields["description"])
+        for part in ("suite: vafer", "module: eval", "version: 0.3.1"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):
@@ -62,6 +63,41 @@ class SkillHygieneTest(unittest.TestCase):
         for part in ("workflows/eval.js", "scripts/vafer_eval.py", "examples/judge-ties", " prep ", " score ",
                      "mark.py", "est_minutes", "TOO FEW", "NOTHING TO FIX", "ADOPT", "KEEP OLD"):
             self.assertIn(part, body)
+
+    def test_skill_names_every_example_and_the_judge_metric(self):
+        body = split_skill()[1]
+        examples = set(re.findall(r"examples/([\w-]+)", body))
+        self.assertEqual(examples, {"judge-ties", "editor-readability"})
+        for name in examples:
+            self.assertTrue((SKILL_DIR / "examples" / name / "spec.json").is_file(), name)
+        for part in ("`judge`", " pairs ", "inconsistent", "est_tokens", "both orders", "token"):
+            self.assertIn(part, body)
+
+    def test_launch_passes_prep_args_unchanged(self):
+        body = split_skill()[1]
+        launch = re.search(r"Workflow\(\{.*?\}\)", body, re.S)
+        self.assertIsNotNone(launch)
+        self.assertIn("args: <the args object prep printed>", launch.group(0))
+        self.assertNotIn("script:", launch.group(0))  # prep's args carry the script path
+        self.assertNotIn("...<prep", body)
+
+    def test_skill_names_the_placeholders_and_the_gate(self):
+        body = split_skill()[1]
+        for part in ("{RUN}", "{PYTHON}", "{SPEC}"):
+            self.assertIn(part, body)
+        gate = next(line for line in body.splitlines() if line.startswith("- `NOTHING TO FIX`"))
+        self.assertIn("80%", gate)
+        self.assertIn("control", gate.split("80%", 1)[1])  # the new brief does not beat the control
+        self.assertIn("p ≤ 0.05", gate)
+        self.assertIn("16 hücre + 16 jüri · 33 ajan · low/medium · ~3 dk · ~2 M token", body)
+
+    def test_skill_says_8_reps_for_a_judge_metric_and_too_few_covers_the_undecided_case(self):
+        body = split_skill()[1]
+        self.assertIn("8 reps", body)
+        self.assertNotIn("under 5 reps never reach", body)
+        few = next(line for line in body.splitlines() if line.startswith("- `TOO FEW`"))
+        self.assertIn("lost none", few)
+        self.assertIn("p ≤ 0.05", few)
 
     def test_script_budget_and_stdlib_only(self):
         source = SCRIPT.read_text(encoding="utf-8")
@@ -93,13 +129,15 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(len(out["args"]["cells"]), 15)
         arms = {cid: c["arm"] for cid, c in json.loads((run / "cells.json").read_text(encoding="utf-8"))["cells"].items()}
         self.assertEqual(sorted(set(arms.values())), ["control", "new", "old"])
+        ideas = len(re.findall(r"^\d+\. ", (EXAMPLE / "fixture" / "ideas.md").read_text(encoding="utf-8"), re.M))
         for cid, arm in sorted(arms.items()):
             cell = run / "cells" / cid
             code, mark = run_cmd(run / "mark.py", cid, "start")
             self.assertEqual(code, 0, mark)
             self.assertTrue((cell / "TASK.md").is_file())
-            numbers = [1, 2, 3, 4, 5] if arm == "new" else [3, 4]  # wide for new, narrow for old and the control
-            scores = [{"id": i, "score": numbers[i % len(numbers)]} for i in range(1, 13)]
+            # wide for new; clustered for old and the control: most ideas get a 3, more than the 0.4 pass share
+            numbers = [1, 2, 3, 4, 5] if arm == "new" else [3, 3, 3, 4]
+            scores = [{"id": i, "score": numbers[i % len(numbers)]} for i in range(1, ideas + 1)]
             (cell / "scores.json").write_text(json.dumps({"scores": scores, "top": list(range(1, 9))}), encoding="utf-8")
             code, mark = run_cmd(run / "mark.py", cid, "end")
             self.assertEqual(code, 0, mark)
@@ -112,6 +150,10 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("control fails", out["line"])
         scores = json.loads((run / "scores.json").read_text(encoding="utf-8"))
         self.assertTrue(all(c["valid"] for c in scores["cells"].values()))
+        tests = scores["tests"]
+        self.assertLess(tests["ties"]["new"], tests["ties"]["old"])
+        self.assertGreater(tests["stdev"]["new"], tests["stdev"]["old"])
+        self.assertFalse(tests["scored"]["broken"])
         self.assertTrue((run / "eval.md").is_file())
 
 

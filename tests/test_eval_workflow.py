@@ -16,6 +16,7 @@ MAX_WORKFLOW_LINES = 200
 EFFORTS = ("low", "medium", "high")
 RUN = "C:/p/.vafer/bench/2026-12-04-judge-ties"
 PY = "C:/Python313/python.exe"
+SCRIPT = "C:/p/skills/eval/scripts/vafer_eval.py"
 
 
 def cells(n, model_every=0):
@@ -23,7 +24,9 @@ def cells(n, model_every=0):
              "model": ("opus" if model_every and i % model_every == 0 else None)} for i in range(1, n + 1)]
 
 
-ARGS = {"run": RUN, "python": PY, "web": False, "cells": cells(6, model_every=2)}
+ARGS = {"run": RUN, "python": PY, "script": SCRIPT, "web": False, "cells": cells(6, model_every=2)}
+JUDGES = [{"id": "j01", "effort": "medium", "model": None}, {"id": "j02", "effort": "medium", "model": None},
+          {"id": "j03", "effort": "high", "model": "opus"}, {"id": "j04", "effort": "high", "model": "opus"}]
 FORBIDDEN = re.compile(r"eval|test|compare|score", re.I)
 ARM_NAMES = re.compile(r"\b(old|new|control)\b", re.I)
 
@@ -48,6 +51,18 @@ class EvalWorkflowTest(unittest.TestCase):
             self.assertIn("error", played["result"])
             self.assertEqual(played["calls"], [])
 
+    def test_missing_script_gives_ok_false_and_no_agent(self):
+        for script in (None, ""):
+            args = {k: v for k, v in ARGS.items() if k != "script"}
+            if script is not None:
+                args["script"] = script
+            for judge in (False, True):
+                played = self.play(args={**args, "judge": judge})
+                self.assertEqual(played["result"], {"ok": False,
+                                                    "error": "args.script is missing: pass the object prep printed"})
+                self.assertEqual(played["calls"], [])
+        self.assertNotIn("<this skill's folder>", WORKFLOW.read_text(encoding="utf-8"))
+
     def test_more_than_24_cells_give_ok_false(self):
         played = self.play(args={**ARGS, "cells": cells(25)})
         self.assertFalse(played["result"]["ok"])
@@ -65,9 +80,8 @@ class EvalWorkflowTest(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual((result["run"], result["cells"], result["lost"], result["agents"]),
                          (RUN, 6, [], 6))
-        self.assertIn(PY, result["score"])
-        self.assertIn(f'score "{RUN}"', result["score"])
-        script = self.play(args={**ARGS, "script": "C:/s/vafer_eval.py"})["result"]["score"]
+        self.assertEqual(result["score"], f'{PY} "{SCRIPT}" score "{RUN}"')
+        script = self.play(args={**ARGS, "script": "C:\\s\\vafer_eval.py"})["result"]["score"]
         self.assertEqual(script, f'{PY} "C:/s/vafer_eval.py" score "{RUN}"')
 
     def test_each_prompt_names_its_cell_and_the_mark_commands(self):
@@ -75,7 +89,9 @@ class EvalWorkflowTest(unittest.TestCase):
             cid = call["label"].split(":")[1]
             cell = f"{RUN}/cells/{cid}"
             prompt = call["prompt"]
-            self.assertIn(f"{cell}/TASK.md", prompt)
+            self.assertIn(cell, prompt)
+            self.assertNotIn("TASK.md", prompt)  # the start command prints the task
+            self.assertIn("do what it prints", prompt)
             self.assertIn(f'{PY} "{RUN}/mark.py" {cid} start', prompt)
             self.assertIn(f'{PY} "{RUN}/mark.py" {cid} end', prompt)
             others = [c["id"] for c in ARGS["cells"] if c["id"] != cid]
@@ -109,6 +125,69 @@ class EvalWorkflowTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["lost"], ["c02"])
         self.assertEqual(result["agents"], 6 + 3)
+
+    def judged(self, **scenario):
+        scenario.setdefault("args", {**ARGS, "judge": True})
+        scenario.setdefault("runner", {"ok": True, "pairs": 2, "judges": JUDGES})
+        return self.play(**scenario)
+
+    def test_judge_false_runs_the_cells_only(self):
+        for args in (ARGS, {**ARGS, "judge": False}):
+            played = self.play(args=args)
+            self.assertEqual(self.labels(played), [f"run:c{i:02d}" for i in range(1, 7)])
+            self.assertNotIn("judges", played["result"])
+
+    def test_judge_true_runs_cells_then_one_runner_then_the_judges(self):
+        played = self.judged()
+        labels = self.labels(played)
+        self.assertEqual(labels, [f"run:c{i:02d}" for i in range(1, 7)] + ["pairs"]
+                         + [f"judge:{j['id']}" for j in JUDGES])
+        calls = {c["label"]: c for c in played["calls"]}
+        self.assertEqual(calls["pairs"]["effort"], "low")
+        self.assertIn(f'{PY} "{SCRIPT}" pairs "{RUN}"', calls["pairs"]["prompt"])
+        self.assertIn("ok", calls["pairs"]["schema"]["properties"])
+        for j in JUDGES:
+            call = calls["judge:" + j["id"]]
+            self.assertEqual((call["effort"], call.get("model")), (j["effort"], j["model"]))
+            self.assertIn(f"{RUN}/judges/{j['id']}", call["prompt"])
+            self.assertIn(f'{PY} "{RUN}/mark.py" {j["id"]} start', call["prompt"])
+        few = self.judged(args={**ARGS, "cells": cells(2), "judge": True})
+        self.assertEqual(few["widest"], len(JUDGES))  # every judge in one wave
+        result = played["result"]
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["judges"], result["lost_judges"], result["agents"]),
+                         (len(JUDGES), [], 6 + 1 + len(JUDGES)))
+
+    def test_judge_prompts_stay_neutral(self):
+        for call in self.judged()["calls"]:
+            if call["label"] == "pairs":
+                continue
+            text = call["prompt"].replace(RUN, "").replace(PY, "")
+            self.assertIsNone(FORBIDDEN.search(text), text)
+            self.assertIsNone(ARM_NAMES.search(text), text)
+            self.assertIsNone(FORBIDDEN.search(json.dumps(call["schema"])))
+
+    def test_a_failed_judge_is_retried_once_and_a_second_failure_is_lost(self):
+        played = self.judged(fail=["judge:j01", "rejudge:j01", "run:c01"], empty=["judge:j03"])
+        labels = self.labels(played)
+        self.assertEqual(labels[labels.index("pairs") + 1 + len(JUDGES):], ["rejudge:j01", "rejudge:j03"])
+        self.assertEqual(labels.index("pairs"), 7)  # after the cells and their retry
+        calls = {c["label"]: c for c in played["calls"]}
+        self.assertEqual(calls["rejudge:j03"]["effort"], JUDGES[2]["effort"])
+        result = played["result"]
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["lost_judges"], ["j01"])
+        self.assertEqual(result["agents"], 6 + 1 + 1 + len(JUDGES) + 2)
+
+    def test_a_failed_runner_gives_ok_false_and_no_judge(self):
+        for scenario in ({"fail": ["pairs"]}, {"runner": {"ok": False, "error": "no cells"}}):
+            played = self.judged(**scenario)
+            self.assertEqual(self.labels(played)[-1], "pairs")
+            result = played["result"]
+            self.assertFalse(result["ok"])
+            self.assertIn("error", result)
+            self.assertEqual((result["run"], result["cells"], result["lost"], result["agents"]), (RUN, 6, [], 7))
+            self.assertIn("score", result)
 
     def test_workflow_is_short_and_deterministic(self):
         text = WORKFLOW.read_text(encoding="utf-8")

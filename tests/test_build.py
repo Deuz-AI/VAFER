@@ -137,6 +137,31 @@ class LintTest(unittest.TestCase):
         many = plan(*(block(f"T{i}") for i in range(1, 14)))
         self.assertEqual(self.kinds(many), ["too-many-tasks"])
 
+    def test_signatures_are_indivisible(self):
+        first = 'first(x: int, y: int) -> dict[str, tuple[int, int]]'
+        second = 'second(x: int, z: str = "a,b") -> Map<String, List<int>>'
+        tasks = [block("T1", produces=first + ", " + second),
+                 block("T2", needs="T1", consumes=second + "; " + first)]
+        lint = vb.lint_text(plan(*tasks))
+        self.assertEqual(lint["flags"], [])
+        self.assertEqual(lint["tasks"][0]["produces"], [first, second])
+        self.assertEqual(lint["tasks"][1]["consumes"], [second, first])
+        wrong = block("T2", needs="T1", consumes=second.replace("second(", "first("))
+        self.assertEqual(self.kinds(plan(tasks[0], wrong)), ["unproduced"])
+
+    def test_spec_coverage(self):
+        text = plan(block("T1")).replace("Do:", "Covers: AC1, AC2\nDo:")
+        spec = "## Acceptance\n- AC1: An input.\n- AC2: An output.\n```\nAC3: example only\n```"
+        lint = vb.lint_text(text, spec_text=spec)
+        self.assertEqual(lint["criteria"], ["AC1", "AC2"])
+        self.assertEqual(lint["tasks"][0]["covers"], lint["criteria"])
+        self.assertTrue(lint["ok"])
+        for changed, expected in ((text.replace("AC2", "AC3"), ["unknown-criterion", "uncovered"]),
+                                  (plan(block("T1")), ["uncovered", "uncovered"])):
+            self.assertEqual([f["kind"] for f in vb.lint_text(changed, spec_text=spec)["flags"]], expected)
+        self.assertFalse(vb.lint_text(text, spec_text=spec + "\nAC1: Other")["ok"])
+        self.assertTrue(vb.lint_text(THREE, spec_text="Old requirements without ids.")["ok"])
+
 
 class RepoCase(unittest.TestCase):
     """A throwaway git repository on main with one commit, in a path with a space and non-ASCII letters."""
@@ -180,6 +205,14 @@ class RepoCase(unittest.TestCase):
 
 
 class StartTest(RepoCase):
+    def test_start_resolves_spec_and_refuses_gaps(self):
+        text = plan(block("T1"), header=f"Goal: x\nSuite: {OK}\nSpec: spec.md")
+        self.assertEqual(self.start(text)[1]["flags"][0]["kind"], "missing-spec")
+        (self.run / "spec.md").write_text("- AC1: Works.\n", encoding="utf-8")
+        self.assertEqual(self.start(text)[1]["flags"][0]["kind"], "uncovered")
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+        self.assertTrue(self.start(text.replace("Do:", "Covers: AC1\nDo:"))[1]["ok"])
+
     def test_dirty_tree_is_refused(self):
         self.write("README.md", "changed\n")
         code, out = self.start()
@@ -345,7 +378,7 @@ class PackageStatusTest(RepoCase):
                                dict(finding, line=400), dict(finding, file="README.md", line=1)], "declined": []}
         (self.run / "review.json").write_text(json.dumps(review), encoding="utf-8")
         code, out = self.cli("status", self.run)
-        self.assertEqual(code, 0, out)
+        self.assertEqual((code, out["ok"], out["result"]), (1, False, "FAIL"), out)
         self.assertEqual((out["done"], out["parked"], out["skipped"]), (["T1"], ["T2"], ["T3"]))
         self.assertEqual(len(out["findings"]), 1)
         self.assertEqual((out["findings"][0]["severity"], out["dropped"]), ("high", 2))
@@ -367,7 +400,14 @@ class PackageStatusTest(RepoCase):
         for bad in ("[]", '{"findings": "none"}', '{"findings": ["src/greet.py:2 x"]}'):
             (self.run / "review.json").write_text(bad, encoding="utf-8")
             code, out = self.cli("status", self.run)
-            self.assertEqual((code, out["findings"]), (0, []), bad)
+            self.assertEqual((code, out["findings"], out["result"]), (1, [], "INCOMPLETE"), bad)
+
+    def test_no_work_is_not_a_pass(self):
+        self.start()
+        code, out = self.cli("status", self.run)
+        self.assertEqual((code, out["ok"], out["result"]), (1, False, "INCOMPLETE"))
+        self.assertEqual(out["done"], [])
+        self.assertEqual(json.loads((self.run / "verify.json").read_text(encoding="utf-8")), out)
 
     def test_status_counts_a_reset_commit_as_not_done_and_a_failed_suite_exits_1(self):
         self.build_one(plan(block("T1", files="src/greet.py"), header=f"Goal: x\nSuite: {FAIL}"))
@@ -398,7 +438,14 @@ class HygieneTest(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, set())
+        self.assertEqual(names - STDLIB, {"vafer_plan", "vafer_verify"})
+        for module in (SCRIPT.with_name("vafer_plan.py"), REPOSITORY / "skills/verify/scripts/vafer_verify.py"):
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    self.assertIn(node.module.split(".")[0], STDLIB)
+                if isinstance(node, ast.Import):
+                    self.assertTrue(all(a.name.split(".")[0] in STDLIB for a in node.names))
         for word in ('"--no-verify"', '"push"', '"--force"', '"-f"'):  # git arguments the script never passes
             self.assertNotIn(word, text)
 
@@ -474,7 +521,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "fix:T1", "regate:w1", "review"])
         result = played["result"]
         self.assertEqual((result["done"], result["parked"], result["skipped"]), (["T2"], ["T1"], ["T3"]))
-        self.assertTrue(result["ok"])
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["workflow_ok"])
+        self.assertEqual(result["result"], "FAIL")
         shared = vb.lint_text(plan(block("T1", files="src/a.py"), block("T2", files="src/a.py, src/b.py")))
         played = self.play(start={**START, **shared}, gateFails={"T1": 2})  # T2 would commit T1's half-done edits
         self.assertNotIn("impl:T2", self.labels(played))
@@ -484,7 +533,7 @@ class WorkflowTest(unittest.TestCase):
         for scenario in ({"fail": ["impl:T2"]}, {"blocked": ["impl:T2"]}):
             played = self.play(**scenario)
             gate = next(c["prompt"] for c in played["calls"] if c["label"] == "gate:w1")
-            self.assertIn("--tasks T1\n", gate)
+            self.assertIn("--tasks T1,T2 --blocked T2\n", gate)
             self.assertEqual(self.labels(played)[4:6], ["fix:T2", "regate:w1"], scenario)
             self.assertEqual(played["result"]["done"], ["T1", "T2", "T3"])
 
@@ -511,8 +560,33 @@ class WorkflowTest(unittest.TestCase):
         resumed = self.play(start={**START, "done": ["T1"], "tasks": START["tasks"][1:], "waves": [["T2", "T3"]]})
         self.assertEqual(self.labels(resumed), ["start", "impl:T2", "impl:T3", "gate:w1", "review"])
         self.assertEqual(resumed["result"]["done"], ["T1", "T2", "T3"])
-        finished = self.play(start={**START, "done": ["T1", "T2", "T3"], "tasks": [], "waves": [], **vb.estimate(0, 0)})
+        self.assertFalse(played["result"]["ok"])
+        last_gate = {**START, "done": ["T1", "T2", "T3"], "tasks": [], "waves": [], **vb.estimate(0, 0)}
+        self.assertEqual(self.labels(self.play(start=last_gate)), ["start", "review"])
+        finished = self.play(start={**last_gate, "verified": True})
         self.assertEqual(finished["result"]["agents"], vb.estimate(0, 0)["est_agents"])  # no review when nothing is left
+
+    def test_delivery_depends_on_verification_and_review(self):
+        for scenario in ({"review": {"verdict": "FAIL"}}, {"review": {"verdict": "INCOMPLETE"}},
+                         {"review": {"suite_exit": 1}}, {"review": {"package_error": "missing"}},
+                         {"fail": ["review"]}, {"args": {**ARGS, "review": False}}):
+            self.assertFalse(self.play(**scenario)["result"]["ok"], scenario)
+        played = self.play(gateFails={"T1": 1}, blocked=["fix:T1"])
+        self.assertEqual(played["result"]["parked"], ["T1"])
+        self.assertIn("vafer:debug", played["calls"][4]["prompt"])
+        self.assertIn("--blocked T1", played["calls"][5]["prompt"])
+        self.assertNotIn("impl:T3", self.labels(played))
+        self.assertIn("status", played["calls"][-1]["prompt"])
+
+    def test_resume_keeps_the_fix_limit_and_barriers(self):
+        retry = self.play(start={**START, "retrying": ["T1"]}, gateFails={"T1": 1})
+        self.assertEqual(self.labels(retry).count("fix:T1"), 1)
+        self.assertNotIn("impl:T1", self.labels(retry))
+        parked = self.play(start={**START, "parked": ["T1"], "waves": [["T2"], ["T3"]]})
+        for played in (retry, parked):
+            self.assertEqual(played["result"]["parked"], ["T1"])
+            self.assertNotIn("impl:T3", self.labels(played))
+            self.assertEqual(played["result"]["result"], "FAIL")
 
 
 class SkillHygieneTest(unittest.TestCase):

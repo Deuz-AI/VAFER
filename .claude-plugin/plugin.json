@@ -1,7 +1,7 @@
 {
   "name": "vafer",
-  "description": "Agent skills for cited web research checked by script, multi-agent brainstorming, building a written plan in parallel waves, and testing a brief change against the old one.",
-  "version": "0.3.0",
+  "description": "Research and check sources, brainstorm ideas, design features, plan and build in parallel, debug failures, verify changes and evaluate prompt revisions.",
+  "version": "0.8.0",
   "author": {
     "name": "Deuz-AI"
   },
@@ -12,6 +12,10 @@
     "deep-research",
     "citations",
     "brainstorming",
+    "design",
+    "planning",
+    "debugging",
+    "verification",
     "workflows",
     "skills"
   ]

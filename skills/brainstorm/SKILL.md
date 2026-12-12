@@ -1,20 +1,20 @@
 ---
 name: brainstorm
-description: Multi-agent brainstorming run as one Claude Code workflow. Ideators work alone from different angles, builders combine their ideas, three judges score every idea, and the best become short concept cards. Use when the user asks to brainstorm or wants ideas, options, names, features, angles or strategies on a topic (beyin fırtınası, fikir üret, fikir bul), or types /vafer:brainstorm. Not for questions of fact; use vafer:research for those.
+description: Use when the user wants a spread of ideas, names, options, angles or strategies to choose from (beyin fırtınası, fikir üret, fikir bul). Agents ideate alone, judges rank the ideas, and the best become concept cards. Not for designing one chosen feature step by step, nor for questions of fact.
 compatibility: Claude Code with the Workflow tool and a writable project folder. No web access is needed. Without the Workflow tool the skill falls back to subagents or to working alone.
 metadata:
   suite: vafer
   module: brainstorm
-  version: 0.2.0
+  version: 0.2.1
 ---
 
 # VAFER Brainstorm
 
-A brainstorm goes wrong when three things happen at once: having ideas, building on them and judging them. The workflow keeps them apart. Ideators work alone, each from a different angle, so nobody anchors on the first idea. Builders then combine and stretch what is on the table. Only after that do three judges score every idea, each on one criterion. You frame the topic, launch, and deliver.
+A brainstorm goes wrong when three things happen at once: having ideas, building on them and judging them. The workflow keeps them apart. Ideators work alone, each from a different angle, so nobody anchors on the first idea. Builders combine and stretch the ideas. Only then do three judges score every idea, each on one criterion.
 
 ## Frame the topic
 
-The ideas can only be as good as the frame. Settle three things from the conversation, and from the project's files when the topic is about them:
+Ideas are only as good as the frame. Settle three things from the conversation, and from the project's files when the topic is about them:
 
 - **Topic:** the user's words, verbatim.
 - **Goal:** what a good idea would achieve, in one sentence.
@@ -30,7 +30,7 @@ In an interactive session, ask at most three questions, and only when the answer
 | standard | The default | 12 | about 4 min |
 | deep | The user wants many ideas, or the decision is a big one | 17 | about 8 min |
 
-Tell the user the depth, the number of agents and the expected time in one line. Then:
+Tell the user the depth, the number of agents and the expected time in one line. Launch at once after `/vafer:brainstorm` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
 
 ```
 Workflow({
@@ -52,7 +52,7 @@ Write the run path absolute, with forward slashes, and pass `args` as an object.
 - `avoid`: the titles from an earlier round, so that a new round goes elsewhere.
 - `focus`: one theme or idea to stay within, for a round of variations.
 
-The call returns at once, and the result arrives later as a task notification. Do not brainstorm the topic yourself in the meantime.
+The call returns at once; the result arrives later as a task notification. Do not brainstorm the topic yourself in the meantime.
 
 If `Workflow` is not among your tools, run the same steps with subagents: one ideator per angle in a single message, then merge, score and write up yourself. With no subagents, write the ideas under each angle before you judge any of them.
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER Eval"
+  short_description: "Prompt deneylerini hazırla ve sonuçları puanla"
+  default_prompt: "$vafer:eval Deneyi hazırla, kapsam ve maliyet tahminini göster."

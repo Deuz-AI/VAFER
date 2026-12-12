@@ -1,7 +1,8 @@
 // Runs skills/eval/workflows/eval.js offline with stubbed agents.
 // Usage: node eval_harness.js <script> <scenario json>; prints {result, calls, logs} as JSON.
 // scenario.args: the Workflow args. scenario.fail: labels whose agent throws (run:c02, rerun:c02).
-// scenario.empty: labels whose agent reports that it wrote nothing.
+// scenario.empty: labels whose agent reports that it wrote nothing (judge:j01 too).
+// scenario.runner: what the agent labelled pairs returns (default {ok: true, judges: [], pairs: 0}).
 const fs = require('fs')
 
 const scenario = JSON.parse(process.argv[3])
@@ -19,6 +20,7 @@ async function agent(prompt, opts = {}) {
   await new Promise((r) => setTimeout(r, 5))
   open -= 1
   if ((scenario.fail || []).includes(opts.label)) throw new Error('stub failure')
+  if (opts.label === 'pairs') return scenario.runner || { ok: true, judges: [], pairs: 0 }
   const empty = (scenario.empty || []).includes(opts.label)
   return { written: !empty, files: empty ? [] : ['out.md'], note: empty ? 'nothing written' : '' }
 }
