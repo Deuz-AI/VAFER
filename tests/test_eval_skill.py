@@ -43,8 +43,9 @@ class SkillHygieneTest(unittest.TestCase):
         self.assertLessEqual(set(fields), ALLOWED_FRONTMATTER)
         self.assertEqual(fields["name"], "eval")
         self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
-        self.assertIn("/vafer:eval", fields["description"])
-        for part in ("suite: vafer", "module: eval", "version: 0.3.0"):
+        self.assertTrue(fields["description"].startswith("Use when "))  # the situation first, as in every skill
+        self.assertIn("prompt A/B", fields["description"])
+        for part in ("suite: vafer", "module: eval", "version: 0.3.1"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):

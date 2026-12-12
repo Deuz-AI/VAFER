@@ -1,16 +1,16 @@
 ---
 name: build
-description: Carries out a written implementation plan as one Claude Code workflow. Independent tasks run in parallel waves. A script runs each task's test command and commits only on exit 0, records each result in a ledger that a rerun resumes from, and one reviewer checks the finished branch. Use when a plan is ready and the user asks to build, implement or execute it (planı uygula, kodla, yap), or types /vafer:build. Not for writing the plan itself.
+description: Use when a written implementation plan is ready and the user wants it carried out (planı uygula, kodla, yap). Tasks run in parallel waves, a script commits each only when its test passes, and a cut-off run resumes. Not for writing or designing the plan itself.
 compatibility: Claude Code with the Workflow tool, git, and a shell with Python 3. The project must be a git repository.
 metadata:
   suite: vafer
   module: build
-  version: 0.1.0
+  version: 0.1.1
 ---
 
 # VAFER Build
 
-One workflow run carries out a plan. Implementers work on a wave's tasks in parallel; then `scripts/vafer_build.py gate` runs each task's test command and commits its files only on exit 0. No agent decides that a task is done: the script, the ledger and git do.
+One workflow run carries out a plan, wave by wave. No agent decides that a task is done: the script, the ledger and git do.
 
 ## Before launching
 
@@ -19,7 +19,7 @@ One workflow run carries out a plan. Implementers work on a wave's tasks in para
 3. Save the plan as `plan.md` in the run folder `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/`, which the script keeps out of git.
 4. Lint it: `python "<this skill's folder>/scripts/vafer_build.py" lint "<run>/plan.md"`. Fix every entry in its JSON `flags` and lint again until none are left.
 5. The working tree must be clean apart from the run folder; ask the user to commit or stash changes. `.gitignore` should cover build output such as `__pycache__`; stray files block a resume.
-6. Tell the user in one line: tasks, waves, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 3 dalga · 11 ajan · ~20 dk`. Each failed task adds a fixer and its wave one re-gate.
+6. Tell the user in one line: tasks, waves, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 3 dalga · 11 ajan · ~20 dk`. Each failed task adds a fixer and its wave one re-gate. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
 
 ## Launch
 

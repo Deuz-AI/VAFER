@@ -50,6 +50,14 @@ A local clone works too: `/plugin marketplace add <path to the clone>`. The five
 
 On Codex, copy `skills/research` into `.agents/skills/`, call it with `$research`, and start Codex with `--search` for live results. On Claude Code, a `deny` rule for WebSearch or WebFetch in `settings.json` blocks all research.
 
+## Automatic use
+
+A SessionStart hook (`hooks/hooks.json`) prints `hooks/routing.md` into Claude's context when a session starts, is cleared or is compacted. It is a 200-word note: which situation fits which skill and what it costs, when to answer directly instead, and how VAFER shares the work with superpowers. The hook is one `cat` line that runs in bash, sh and PowerShell, needs no Python or Node, and prints nothing when the file is missing.
+
+Claude can then load a skill without being named. The four workflow skills still ask first when Claude chose them: it frames the task, gives the one-line cost notice and waits for a yes. A typed slash command, or a request for a run that size, launches at once.
+
+To turn it off, delete `hooks/hooks.json` from the installed plugin folder, or set `"disableAllHooks": true` in `settings.json`, which stops every hook. Typed slash commands keep working.
+
 ## How they work
 
 ```text
@@ -187,6 +195,7 @@ The scripts need only Python's standard library. pypdf is used for PDFs when it 
 
 ```text
 .claude-plugin/          plugin.json · marketplace.json
+hooks/                   hooks.json · routing.md, the note the SessionStart hook prints
 skills/
   research/              SKILL.md · references/ · scripts/vafer_check.py · scripts/vafer_assemble.py
   deep-research/         SKILL.md · workflows/deep-research.js
@@ -205,5 +214,5 @@ The tests run offline. The four workflow tests need Node, and the build tests ne
 <br>
 
 <div align="center">
-<sub>vafer 0.5.0: research 0.0.5 · deep-research 0.2.0 · brainstorm 0.2.0 · build 0.1.0 · eval 0.3.0</sub>
+<sub>vafer 0.6.0: research 0.0.6 · deep-research 0.2.1 · brainstorm 0.2.1 · build 0.1.1 · eval 0.3.1</sub>
 </div>

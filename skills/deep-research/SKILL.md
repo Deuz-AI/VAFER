@@ -1,11 +1,11 @@
 ---
 name: deep-research
-description: Deep web research run as one Claude Code workflow. A planner, eight or more parallel section researchers and a writer produce a long, cited report whose figures are checked by script. Use when the user asks for deep, detailed, exhaustive or ultra research (derin araştırma, detaylı araştır), wants a long research report, or types /vafer:deep-research. For quick questions and follow-ups use vafer:research.
+description: Use when the user wants deep, exhaustive or ultra research or a long cited report (derin araştırma, detaylı araştır). One workflow of 18 to 74 agents writes it, and a script checks its figures. Quick questions and follow-ups belong to vafer:research.
 compatibility: Claude Code with the Workflow tool, a web search tool, and a shell with Python 3 and network access. It uses the check scripts and house style of vafer:research, which the vafer plugin installs with it.
 metadata:
   suite: vafer
   module: deep-research
-  version: 0.2.0
+  version: 0.2.1
 ---
 
 # VAFER Deep Research
@@ -14,7 +14,7 @@ One workflow run does the research. It plans the topic as sections and rows, sen
 
 ## Before launching
 
-1. Look at your tool list. If `Workflow` is not in it, say so in one line and use `vafer:research` at its Deep tier instead.
+1. If `Workflow` is not in your tool list, say so in one line and use `vafer:research` at its Deep tier instead.
 2. Choose the depth. A depth the user names wins.
 
 | Depth | Use when | Agents | Typical time |
@@ -24,7 +24,7 @@ One workflow run does the research. It plans the topic as sections and rows, sen
 | ultra | The user asks for ultra | up to 74 | 65–95 min |
 
 3. In an interactive session, ask at most three clarifying questions, and only when the answers would change what is searched.
-4. Tell the user the depth, the number of agents and the expected time in one line, then launch.
+4. Tell the user the depth, the number of agents and the expected time in one line. Launch at once after `/vafer:deep-research` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
 
 ## Launch
 
@@ -48,9 +48,9 @@ Workflow({
 })
 ```
 
-Write every path absolute, with forward slashes. `check`, `style` and `assemble` are files of the research skill, which sits next to this one in the plugin. Pass `args` as an object, not as a string. On Windows use `py -3` for `python` when `python` is missing.
+Write every path absolute, with forward slashes. `check`, `style` and `assemble` are files of the research skill, which sits next to this one in the plugin. Pass `args` as an object. On Windows use `py -3` for `python` when `python` is missing.
 
-The call returns at once with a run id; note it. The result arrives later as a task notification. Until then, do not research the question yourself or report results. `/workflows` shows the progress.
+The call returns at once with a run id; note it. The result arrives later as a task notification. Until then, do not research the question yourself or report results.
 
 ## Deliver
 

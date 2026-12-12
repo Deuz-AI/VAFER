@@ -1,11 +1,11 @@
 ---
 name: research
-description: Multi-source web research that produces a readable, cited, source-checked report and a reusable run folder. Use for comparisons, recent, niche or local topics, list-building, contested questions, written research reports, ultra deep research, and follow-ups on earlier VAFER research. Not for single facts or definitions that one or two searches answer.
+description: Use when a question needs several sources, such as a comparison, a recent, niche or local topic, a list to build, a disputed point, or a follow-up on earlier VAFER research (araştır, karşılaştır). Writes a cited, source-checked report. For a long report in one workflow, use vafer:deep-research.
 compatibility: Needs a web search tool. Subagents, a shell with Python and network access, and a writable project folder are optional; they make runs faster, deeper and checkable. On Codex, live results need `codex --search` or web_search = "live".
 metadata:
   suite: vafer
   module: research
-  version: 0.0.5
+  version: 0.0.6
 ---
 
 # VAFER Research
