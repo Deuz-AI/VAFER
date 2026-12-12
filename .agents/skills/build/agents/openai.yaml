@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER Build"
+  short_description: "Onaylı planı sırayla uygula ve testlerle doğrula"
+  default_prompt: "$vafer:build Onayladığım planı görev görev uygula ve sonucu doğrula."

@@ -1,6 +1,6 @@
 # Plan format
 
-`scripts/vafer_build.py lint <plan.md>` reads this format. Keep the plan in the run folder or commit it; `start` refuses a working tree with uncommitted changes.
+Run `scripts/vafer_build.py lint <plan.md>` before building.
 
 ## Header
 
@@ -8,7 +8,7 @@ Before the first task:
 
 - `Goal:` one sentence on what the build delivers.
 - `Suite:` the command that runs the whole test suite. `package` runs it on the finished branch.
-- `Spec:` optional path to a design or spec file.
+- `Spec:` existing spec path relative to plan, then repo. Optional for old plans. Use one line per criterion, e.g. `- AC1: Empty input returns []`.
 
 ## Task block
 
@@ -17,8 +17,9 @@ Each task starts with `## T<n>: <title>`. The title becomes the commit message `
 - `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No wildcards, folders, absolute paths or `..`. The gate commits only these files; any other changed file is reported as stray and left uncommitted.
 - `Needs:` earlier task ids this task builds on, or `none`.
 - `Consumes:` names (functions, files, settings) this task uses from a task in its Needs chain. Optional.
-- `Produces:` names later tasks may consume. Optional.
-- `Run:` one test command for this task. Exit 0 with a changed file from Files means done. It runs from the repo root through the system shell (cmd.exe on Windows, sh elsewhere), so use a form that works in both, such as `python -m unittest tests.test_x`.
+- `Produces:` names later tasks may consume. Separate signatures at top level with commas or semicolons.
+- `Covers:` criterion IDs, e.g. `AC1, AC2`. Each spec ID needs at least one task. Omit for unnumbered specs.
+- `Run:` one test command for this task. Use a targeted test from the repo root, portable between cmd.exe and sh.
 - `Effort:` `low`, `medium` (default) or `high`, the implementer's reasoning effort.
 - `Do:` what to build. It runs to the end of the block and may span several lines.
 
@@ -26,7 +27,7 @@ Each task starts with `## T<n>: <title>`. The title becomes the commit message `
 
 Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; at most 12 tasks.
 
-Tasks with no Needs between them and no shared file run in the same wave, at most 6 per wave. Tasks that touch shared build state should list each other in Needs.
+Up to six independent tasks with disjoint files run together. Tasks that touch shared build state should list each other in Needs.
 
 ## Example
 

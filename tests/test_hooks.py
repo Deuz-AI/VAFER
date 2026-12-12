@@ -19,8 +19,8 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[1]
 HOOKS = REPOSITORY / "hooks" / "hooks.json"
 ROUTING = REPOSITORY / "hooks" / "routing.md"
-MAX_ROUTING_WORDS = 200
-SKILL_NAMES = ("research", "deep-research", "brainstorm", "build", "eval")
+MAX_ROUTING_WORDS = 220
+SKILL_NAMES = ("research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval")
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
 PLACEHOLDER = "${CLAUDE_PLUGIN_ROOT}"
 
@@ -43,6 +43,31 @@ def lines(text: str) -> list[str]:
 
 
 class HookConfigTests(unittest.TestCase):
+    def test_bilingual_trigger_examples_match_one_advertised_skill(self):
+        """Offline routing contract: each cue occurs in exactly one loaded route or description."""
+        rows = dict((name, situation.lower()) for situation, name in re.findall(
+            r"^\| ([^|]+) \| vafer:([\w-]+) \|", ROUTING.read_text(encoding="utf-8"), re.M))
+        for name in SKILL_NAMES:
+            skill = (REPOSITORY / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            rows[name] += " " + re.search(r"^description: (.+)$", skill, re.M)[1].lower()
+        cases = {
+            "design": [("CSV için nasıl yapalım, seçenekleri anlat", "nasıl yapalım"),
+                       ("Help me compare options before writing a feature spec", "writing a feature spec")],
+            "plan": [("Karar verdik, uygulama planı hazırla, henüz kod yazma", "uygulama planı"),
+                     ("Write an implementation plan before any code", "implementation plan before any code")],
+            "build": [("Onayladığım planı uygula", "planı uygula"),
+                      ("Execute an approved plan in plan.md", "execute an approved plan")],
+            "debug": [("Rapor neden bozuldu? Sadece açıkla", "neden bozuldu"),
+                      ("Diagnose a failure in CSV export, leave files alone", "diagnose a failure")],
+            "verify": [("Profil değişikliklerini doğrula ve testleri çalıştır", "testleri çalıştır"),
+                       ("Run relevant tests for the profile helper", "run relevant tests")],
+        }
+        for name, examples in cases.items():
+            for prompt, cue in examples:
+                with self.subTest(prompt=prompt):
+                    self.assertIn(cue, prompt.lower())
+                    self.assertEqual([k for k, row in rows.items() if cue in row], [name])
+
     def test_hooks_json_has_one_session_start_command(self):
         config = json.loads(HOOKS.read_text(encoding="utf-8"))
         self.assertEqual(set(config["hooks"]), {"SessionStart"})

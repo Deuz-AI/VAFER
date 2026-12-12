@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER Brainstorm"
+  short_description: "Fikirleri üret, geliştir ve ölçütlerle sırala"
+  default_prompt: "$vafer:brainstorm Bu konuda farklı açılardan fikir üret ve en iyilerini sırala."

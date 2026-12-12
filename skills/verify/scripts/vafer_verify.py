@@ -1,0 +1,184 @@
+#!/usr/bin/env python
+"""Test runner for standalone changes and delivery checks for VAFER Build."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+def run_cmd(cmd: str, cwd, log: Path, timeout: int):
+    """Run cmd through the shell with output to log; return (exit code or None on timeout, seconds)."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_bytes(f"$ {cmd}\n".encode("utf-8"))
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+    start = time.monotonic()
+    with open(log, "ab") as fh:
+        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=env, start_new_session=os.name != "nt")
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:  # kill the whole process tree; a timeout is a fail
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            code = None
+    return code, round(time.monotonic() - start, 1)
+
+
+EMPTY = re.compile(r"^\s*(?:Ran 0 tests?\b|no tests? (?:ran|found|collected|discovered)\b|"
+                   r"collected 0 items?\b|# tests 0\b|0 passing\b)", re.I | re.M)
+
+
+def test_result(log, code):
+    """A runner can exit zero without discovering a single test."""
+    output = log.read_bytes().decode("utf-8", "replace").partition("\n")[2]
+    if code in (0, 1, 5) and EMPTY.search(output):
+        return "INCOMPLETE"
+    ran = re.search(r"^Ran (\d+) tests? in ", output, re.M)
+    skipped = re.search(r"^OK \(skipped=(\d+)\)", output, re.M)
+    if code == 0 and ran and skipped and ran[1] == skipped[1]:
+        return "INCOMPLETE"
+    return "PASS" if code == 0 else "FAIL"
+
+
+def read_record(path):
+    try:
+        value = json.loads(path.read_bytes().decode("utf-8-sig"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_report(run, report):
+    report["ok"] = report["result"] == "PASS"
+    path = run / "verify.json"
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return (0 if report["ok"] else 1), report
+
+
+def review_state(review, head, dropped):
+    if not review:
+        return "missing or invalid"
+    if review.get("head") != head:
+        return "stale"
+    findings, declined = review.get("findings"), review.get("declined", [])
+    if not isinstance(findings, list) or not isinstance(declined, list) or dropped:
+        return "invalid"
+    if not isinstance(review.get("criteria", {}), dict):
+        return "invalid"
+    if not all(isinstance(d, str) for d in declined):
+        return "invalid"
+    for f in findings:
+        if not isinstance(f, dict) or f.get("severity") not in ("low", "medium", "high"):
+            return "invalid"
+        if not all(isinstance(f.get(k), str) and f[k].strip() for k in ("file", "claim", "evidence")):
+            return "invalid"
+        if type(f.get("line")) is not int or f["line"] < 1:
+            return "invalid"
+    return "current"
+
+
+def assess_build(state, head, groups, inputs_current, suite, review, dropped, dirty):
+    """Only fresh, complete evidence can authorize delivery. Never run project commands here."""
+    failures, missing = [], []
+    if not inputs_current:
+        missing.append("plan or spec changed or unverified")
+    if groups["failed"] or groups["parked"]:
+        failures.append("failed or parked tasks")
+    if not state["tasks"] or len(groups["done"]) != len(state["tasks"]):
+        missing.append("incomplete tasks or missing commits")
+    if dirty:
+        missing.append("working tree is dirty")
+
+    if not suite:
+        suite_state = "not run"
+    elif (suite.get("head") != head or suite.get("after_head") != head or suite.get("cmd") != state["suite"]
+          or suite.get("fingerprint") != state.get("fingerprint")):
+        suite_state = "stale"
+    elif suite.get("result") == "FAIL" or (type(suite.get("exit")) is int and suite["exit"] != 0
+                                            and suite.get("result") != "INCOMPLETE"):
+        suite_state = "fail"
+        failures.append("suite failed")
+    elif suite.get("result") == "PASS" and type(suite.get("exit")) is int and suite["exit"] == 0:
+        suite_state = "pass"
+    else:
+        suite_state = "incomplete"
+    if suite_state not in ("pass", "fail"):
+        missing.append("suite " + suite_state)
+    if suite and (suite.get("before") != [] or suite.get("uncommitted") != []):
+        missing.append("clean tree before and after suite required")
+
+    reviewed = review_state(review, head, dropped)
+    if reviewed != "current":
+        missing.append("review " + reviewed)
+    if review.get("head") == head and isinstance(review.get("findings"), list):
+        if any(isinstance(f, dict) and f.get("severity") == "high" for f in review["findings"]):
+            failures.append("open high severity finding")
+
+    ids = state.get("criteria", [])
+    mapped = {ac for task in state["tasks"] if task["id"] in groups["done"] for ac in task.get("covers", [])}
+    evidence = review.get("criteria", {})
+    met = []
+    for ac in ids:
+        item = evidence.get(ac) if isinstance(evidence, dict) else None
+        if reviewed != "current" or not isinstance(item, dict):
+            continue
+        if item.get("met") is False:
+            failures.append(f"{ac} not met")
+        proof = item.get("evidence")
+        if ac in mapped and item.get("met") is True and isinstance(proof, str) and proof.strip():
+            met.append(ac)
+    if len(met) != len(ids):
+        missing.append("unverified criteria: " + ", ".join(ac for ac in ids if ac not in met))
+    return {"result": "FAIL" if failures else "INCOMPLETE" if missing else "PASS",
+            "scope": "build", "reasons": failures + missing, "suite": suite_state, "review": reviewed,
+            "dirty": dirty, "criteria": {"met": met, "total": len(ids)}}
+
+
+def standalone(repo, run, scope, command, timeout):
+    if not repo.is_dir():
+        raise ValueError("project folder not found")
+    if (run / "run.json").exists():
+        raise ValueError("use build status for a Build run, choose another output folder")
+    run.mkdir(parents=True, exist_ok=True)
+    report = {"scope": scope, "cmd": command, "repo": str(repo), "reasons": []}
+    if not command.strip():
+        report.update(result="INCOMPLETE", reasons=["no applicable test command found"])
+    else:
+        log = run / "logs" / (scope + ".log")
+        code, seconds = run_cmd(command, repo, log, timeout)
+        result = test_result(log, code)
+        report.update(result=result, exit=code, seconds=seconds, log=str(log))
+        if result != "PASS":
+            report["reasons"].append("no tests executed" if result == "INCOMPLETE" else
+                                     "timeout" if code is None else f"test command exited {code}")
+    return save_report(run, report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Verify changes outside a VAFER Build run.")
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("run", type=Path, help="folder for verify.json and logs")
+    parser.add_argument("--scope", choices=("targeted", "full"), default="targeted")
+    parser.add_argument("--command", default="", help="trusted test command chosen for this scope")
+    parser.add_argument("--timeout", type=int, default=1800)
+    args = parser.parse_args()
+    try:
+        code, out = standalone(args.repo.resolve(), args.run.resolve(), args.scope, args.command, args.timeout)
+    except (OSError, ValueError) as exc:
+        code, out = 2, {"ok": False, "result": "INCOMPLETE", "error": str(exc)}
+    print(json.dumps(out, ensure_ascii=False))
+    return code
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

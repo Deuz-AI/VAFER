@@ -5,21 +5,21 @@ compatibility: Claude Code with the Workflow tool, git, and a shell with Python 
 metadata:
   suite: vafer
   module: build
-  version: 0.1.1
+  version: 0.2.0
 ---
 
 # VAFER Build
 
-One workflow run carries out a plan, wave by wave. No agent decides that a task is done: the script, the ledger and git do.
+Execute an approved plan. The script verifies delivery from git, tests and review evidence.
 
 ## Before launching
 
 1. Without the `Workflow` tool, say so in one line and stop.
-2. The plan follows `references/plan-format.md`. With no plan yet, write one in that format first; this skill does not design.
+2. The plan follows `references/plan-format.md`. With no plan, or one in another format, write it with `vafer:plan` first.
 3. Save the plan as `plan.md` in the run folder `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/`, which the script keeps out of git.
-4. Lint it: `python "<this skill's folder>/scripts/vafer_build.py" lint "<run>/plan.md"`. Fix every entry in its JSON `flags` and lint again until none are left.
+4. Lint it: `python "<this skill's folder>/scripts/vafer_build.py" lint "<run>/plan.md"`. Resolve flags before starting. Reconfirm material changes to an approved plan.
 5. The working tree must be clean apart from the run folder; ask the user to commit or stash changes. `.gitignore` should cover build output such as `__pycache__`; stray files block a resume.
-6. Tell the user in one line: tasks, waves, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 3 dalga · 11 ajan · ~20 dk`. Each failed task adds a fixer and its wave one re-gate. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
+6. Show tasks, waves, `est_agents` and `est_minutes` once. Failed tasks add one fixer each and one re-gate per affected wave. Approval of the presented plan includes launch and cost. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes. Planning alone grants no permission to execute.
 
 ## Launch
 
@@ -43,22 +43,18 @@ The call returns at once with a run id; note it. The result arrives later as a t
 
 ## What the workflow does
 
-1. **Start.** A runner calls `start`: it lints again, refuses a dirty tree, creates `vafer-build/<run name>` when HEAD is on main or master, and drops tasks the ledger shows as passed.
-2. **Build.** One implementer per task of the wave, at the task's Effort. Each edits only its Files, runs its Run line and does not commit.
-3. **Gate.** A runner calls `gate` for the wave. On exit 0 the script commits the task's declared files; changed files no task declared are reported as stray and left alone.
-4. **Fix.** Each failed task gets one fixer at high effort, then one re-gate. A task that fails again is parked, and the tasks that need it or share a file with it are skipped.
-5. **Review.** A reviewer calls `package` (the diff and the Suite line), then writes `review.json` with file:line findings. It fixes nothing.
+1. **Start.** Check plan and spec fingerprints, clean tree and branch. On main/master create `vafer-build/<run name>`.
+2. **Build.** Independent tasks run in parallel. Test first, restrict changes to declared files.
+3. **Gate.** Run each task's test and commit only its declared changes on success. Report stray files. Blocked agents cannot commit.
+4. **Fix.** Give each failed task one `vafer:debug` attempt. Park second failures and skip dependent or overlapping tasks.
+5. **Review.** The reviewer calls `package`, checks the diff against the spec, writes `review.json` for the returned HEAD with criterion evidence and runs `status`. Skipping review is for smoke tests only.
 
 ## Deliver
 
-When the result arrives, run its `status` command: `python "<script>" status "<run>"`. It rebuilds the counts from the ledger and git, drops review findings outside the diff and prints a `line`. Reply in the user's language with:
+Run `python "<script>" status "<run>"` when the workflow returns, even after a partial result if start succeeded. This invokes the shared `vafer:verify` checks. Read JSON on exit 1 too. The workflow's `workflow_ok` describes execution. Only a fresh `PASS` in `verify.json` with no workflow failure permits delivery.
 
-- that `line` as printed;
-- the `rulings`, the `parked` and `skipped` tasks, and any `stray` files;
-- each finding as `file:line severity claim`.
-
-Then make one offer: open a pull request, merge the branch, or keep it. Nothing is pushed or merged without the user's answer. When `ok` is false, say what failed in one line.
+Report the line, reasons, rulings, parked or skipped tasks, stray files and file:line findings in the user's language. For FAIL or INCOMPLETE, explain the next required check. Only on PASS offer PR, merge or keep. Do not push or merge without permission.
 
 ## Resume
 
-If the run was cut off, make the same call with `resumeFromRunId: "<run id>"` next to `scriptPath`; finished agents come from the cache. When the run id is lost, launch the same call again: `start` reads `<run>/ledger.jsonl` and skips every task whose pass commit is still in the branch. Uncommitted edits from a cut-off wave make `start` refuse; show `git status` and let the user stash or discard them.
+Use `resumeFromRunId` next to `scriptPath` for a cut-off workflow with unchanged inputs. Without the id, repeat the launch. Start skips passed tasks still in history, preserves the one-fix limit and repeats missing final verification. Show uncommitted edits and leave them alone. Changed inputs, parked work requiring another attempt or a pre-0.8 ledger need a fresh run folder and reconciled plan.
