@@ -5,7 +5,7 @@ compatibility: Any host with file tools and a shell with Python 3, for the lint 
 metadata:
   suite: vafer
   module: plan
-  version: 0.2.0
+  version: 0.3.0
 ---
 
 # VAFER Plan
@@ -21,7 +21,7 @@ Write a runnable plan in this session. Each implementer sees only the goal, spec
 
 ## Cut the tasks
 
-Map the files first, each with one responsibility and, where possible, one owning task: tasks that share no file and no Needs run in the same wave. A task is the smallest unit with its own test; fold setup and docs into the task that needs them. The format allows 12 tasks and 6 per wave; a larger job, or one with independent subsystems, becomes several plans.
+Follow vafer:workspace. Plan in place, with no sibling directory. Map file ownership. The format allows 12 tasks and 6 per wave for analysis. Build serializes writes. Use action-oriented task titles in the user's language.
 
 Each block follows `../build/references/plan-format.md`:
 
@@ -31,7 +31,7 @@ Each block follows `../build/references/plan-format.md`:
 - `Covers:` IDs such as AC1, AC2. Assign each criterion to at least one task and give it a concrete assertion.
 - `Run:` the narrowest command that runs this task's test and fails without the work; keep the full suite in the header.
 - `Do:` the test first, its assertions holding the spec's exact values; then the signature, a line on the approach where a real choice is left, and a body only for an algorithm or copy the test does not fix.
-- `Effort: high` for parsing, concurrency, security, money, or a task many others consume.
+- `Effort: high` for complex work. Independently mark critical changes (data loss, auth, payments or shared state) `Risk: high` to require vafer:review.
 
 Then list the failure modes the spec implies but no test covers (empty input, a missing file, non-ASCII text, the largest value) and give each an assertion in the task that owns the code. `references/example.md` shows a good task beside a weak one.
 
@@ -47,4 +47,4 @@ For four or more tasks, give one subagent (the Agent tool, not a workflow) only 
 
 ## Hand off
 
-Give the plan's path and one line from lint's output: tasks, waves, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 3 dalga · 11 ajan · ~20 dk`. For planning alone, stop without coding. For implementation, show assumptions and ask once. Ask the user to read the plan and approve building it. Only after a yes, start `vafer:build` on that folder. Explicit approval of this plan already counts.
+Give the plan's path and one line from lint's output: tasks, waves, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 6 adım · 14 ajan · ~35 dk`. For planning alone, stop without coding. For implementation, show assumptions and ask once. Ask the user to read the plan and approve building it. Only after a yes, start `vafer:build` on that folder. Explicit approval of this plan already counts.

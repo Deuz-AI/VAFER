@@ -53,7 +53,7 @@ class PlanSkillTest(unittest.TestCase):
         for word in ("plan yaz", "planla", "uygulama planı", "Not for deciding what to build"):
             self.assertIn(word, description)
         self.assertIn("compatibility", fields)
-        for part in ("suite: vafer", "module: plan", "version: 0.2.0"):
+        for part in ("suite: vafer", "module: plan", "version: 0.3.0"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):
@@ -99,7 +99,7 @@ class PlanSkillTest(unittest.TestCase):
         self.assertTrue(all(handoff < s for s in starts), starts)
         self.assertLess(body.index("## Check"), body.index("## Hand off"))
         self.assertIn("Only after a yes", body)
-        self.assertIn("6 görev · 3 dalga · 11 ajan · ~20 dk", body)
+        self.assertIn("6 görev · 6 adım · 14 ajan · ~35 dk", body)
 
     def test_example_plans_lint_clean(self):
         plans = 0

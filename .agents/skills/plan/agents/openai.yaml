@@ -1,4 +1,4 @@
 interface:
-  display_name: "VAFER Plan"
+  display_name: "VAFER · Uygulama Planı"
   short_description: "Kodlama planı, bağımlılıklar ve kabul kriterleri"
   default_prompt: "$vafer:plan Değişikliği test edilebilir görevlere böl, planı kontrol et, kod yazma."

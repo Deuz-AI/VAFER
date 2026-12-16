@@ -1,4 +1,4 @@
 interface:
-  display_name: "VAFER Research"
+  display_name: "VAFER · Kaynak Taraması"
   short_description: "Kaynakları incele ve alıntıları doğrula"
   default_prompt: "$vafer:research Bu soruyu kaynaklarıyla araştır ve önemli bilgileri doğrula."

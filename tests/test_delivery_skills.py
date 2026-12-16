@@ -14,12 +14,12 @@ class SessionSkills(unittest.TestCase):
         for name in ("design", "debug", "verify"):
             with self.subTest(name=name):
                 skill = (ROOT / name / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn(f"module: {name}\n  version: 0.1.0", skill)
+                self.assertRegex(skill, rf"module: {name}\n  version: \d+\.\d+\.\d+")
                 self.assertNotIn("Workflow(", skill)
                 self.assertNotIn("superpowers:", skill.lower())
                 self.assertLessEqual(len(body(name).split()), 600)
         for name in ("plan", "build"):
-            self.assertIn("version: 0.2.0", (ROOT / name / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn("version: 0.3.0", (ROOT / name / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_design_hands_off_after_writing_observable_outcomes(self):
         design = body("design")

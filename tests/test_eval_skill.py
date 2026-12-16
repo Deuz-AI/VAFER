@@ -45,7 +45,7 @@ class SkillHygieneTest(unittest.TestCase):
         self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
         self.assertTrue(fields["description"].startswith("Use when "))  # the situation first, as in every skill
         self.assertIn("prompt A/B", fields["description"])
-        for part in ("suite: vafer", "module: eval", "version: 0.3.1"):
+        for part in ("suite: vafer", "module: eval", "version: 0.3.2"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):
@@ -77,7 +77,7 @@ class SkillHygieneTest(unittest.TestCase):
         body = split_skill()[1]
         launch = re.search(r"Workflow\(\{.*?\}\)", body, re.S)
         self.assertIsNotNone(launch)
-        self.assertIn("args: <the args object prep printed>", launch.group(0))
+        self.assertIn("args: <the args object prep printed, plus language set to the user language>", launch.group(0))
         self.assertNotIn("script:", launch.group(0))  # prep's args carry the script path
         self.assertNotIn("...<prep", body)
 

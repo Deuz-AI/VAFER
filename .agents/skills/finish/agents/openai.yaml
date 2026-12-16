@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER · İş Kapanışı"
+  short_description: "Kalan işleri ve korunacak dosyaları listele"
+  default_prompt: "$vafer:finish İşi kapatmadan önce kalan dosyaları ve dalları listele."

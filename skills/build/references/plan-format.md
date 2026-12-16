@@ -14,12 +14,13 @@ Before the first task:
 
 Each task starts with `## T<n>: <title>`. The title becomes the commit message `T<n>: <title>`. Field lines follow, with `Do:` last:
 
-- `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No wildcards, folders, absolute paths or `..`. The gate commits only these files; any other changed file is reported as stray and left uncommitted.
+- `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No wildcards, folders, absolute paths or `..`. Other edits stop the gate.
 - `Needs:` earlier task ids this task builds on, or `none`.
 - `Consumes:` names (functions, files, settings) this task uses from a task in its Needs chain. Optional.
 - `Produces:` names later tasks may consume. Separate signatures at top level with commas or semicolons.
 - `Covers:` criterion IDs, e.g. `AC1, AC2`. Each spec ID needs at least one task. Omit for unnumbered specs.
 - `Run:` one test command for this task. Use a targeted test from the repo root, portable between cmd.exe and sh.
+- `Risk:` `normal` (default) or `high` for an independent task review.
 - `Effort:` `low`, `medium` (default) or `high`, the implementer's reasoning effort.
 - `Do:` what to build. It runs to the end of the block and may span several lines.
 
@@ -27,7 +28,7 @@ Each task starts with `## T<n>: <title>`. The title becomes the commit message `
 
 Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; at most 12 tasks.
 
-Up to six independent tasks with disjoint files run together. Tasks that touch shared build state should list each other in Needs.
+Waves identify dependencies. Only one task writes at once. Declare shared state dependencies in Needs.
 
 ## Example
 

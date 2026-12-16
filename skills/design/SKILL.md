@@ -20,7 +20,7 @@ Turn one idea into a testable agreement. Work in this session, in the user's lan
 
 ## Write the spec
 
-Use `references/spec.md` as the template. Save a fresh `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/spec.md`. Reuse the current run when refining its draft. Keep existing user specs intact. Include exact observable results, data flow, interfaces and failures. Give each acceptance criterion a unique stable ID such as `AC1` on a single line. Keep the spec proportional to the change.
+Use `references/spec.md` as the template. Use vafer:workspace before saving. Save a fresh `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/spec.md`. Reuse the current run when refining its draft. Keep existing user specs intact. Include exact observable results, data flow, interfaces and failures. Give each acceptance criterion a unique stable ID such as `AC1` on a single line. Keep the spec proportional to the change.
 
 ## Hand off
 

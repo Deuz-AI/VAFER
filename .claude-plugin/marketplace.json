@@ -1,6 +1,6 @@
 {
   "name": "deuz-ai",
-  "description": "Deuz-AI plugins for Claude Code, including the nine VAFER skills.",
+  "description": "Deuz-AI plugins for Claude Code, including the thirteen VAFER skills.",
   "owner": {
     "name": "Deuz-AI"
   },
@@ -8,8 +8,8 @@
     {
       "name": "vafer",
       "source": "./",
-      "description": "Research and check sources, brainstorm ideas, design features, plan and build in parallel, debug failures, verify changes and evaluate prompt revisions.",
-      "version": "0.8.0"
+      "description": "Research and check sources, brainstorm ideas, design features, plan, build and review changes, debug failures, verify changes and evaluate prompt revisions.",
+      "version": "0.9.0"
     }
   ]
 }
