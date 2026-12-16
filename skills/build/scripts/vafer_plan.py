@@ -192,15 +192,23 @@ def lint_file(plan: Path, width: int, repo: Path | None = None):
     text = read_text(plan)
     spec = parse(text)[0].get("Spec")
     spec_path, spec_text = None, ""
+    if repo is None:
+        repo = next((p for p in plan.resolve().parents if (p / ".git").exists()), Path.cwd())
+    repo = repo.resolve()
     if spec:
-        # Resolve run-local spec.md the same way in lint, start and the agent brief.
-        if repo is None:
-            repo = next((p for p in plan.resolve().parents if (p / ".git").exists()), Path.cwd())
         sibling = plan.resolve().parent / spec
         spec_path = (sibling if sibling.is_file() else repo / spec).resolve()
         if spec_path.is_file():
             spec_text = read_text(spec_path)
     result = lint_text(text, width, spec_text)
+    for task in result["tasks"]:
+        for name in task["files"]:
+            path = repo / name
+            if (not path.resolve().is_relative_to(repo) or path.is_dir()
+                    or name.split("/")[0].casefold() in (".git", ".vafer")):
+                result["flags"].append({"kind": "bad-path", "task": task["id"],
+                                        "detail": f"{name}: expected a project file"})
+                result["ok"] = False
     if spec_path:
         result["spec"] = str(spec_path)
         if not spec_path.is_file():

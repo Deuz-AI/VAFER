@@ -1,0 +1,66 @@
+"""Shared path policy for build and verification. Never edit project ignore rules."""
+from pathlib import Path
+import re
+import stat
+
+
+def redirected(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0)
+                                             & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def output_dir(repo, run, *, standalone=False):
+    """Validate the lexical path as well as the resolved path, before mkdir or log writes."""
+    repo, run = Path(repo).resolve(), Path(run)
+    if ".." in run.parts:
+        raise ValueError("parent traversal in output path")
+    run = run.absolute()
+    if not run.is_relative_to(repo):
+        raise ValueError("output must be inside this project")
+    parts = run.relative_to(repo).parts
+    if (len(parts) < 3 or parts[0] != ".vafer" or parts[1] not in (("verify", "build") if standalone else ("build",))
+            or len(parts) > (4 if standalone else 3)
+            or (len(parts) == 4 and parts[3] not in ("full", "targeted"))
+            or any(not re.fullmatch(r"[\w][\w.-]*", p) or p.endswith(".") for p in parts[2:])):
+        raise ValueError("use a dedicated .vafer/build/<run> folder")
+    current = repo
+    for part in parts:
+        current /= part
+        if redirected(current) or (current.exists() and not current.is_dir()):
+            raise ValueError("output path contains a link, junction or file")
+    if run.resolve() != run:
+        raise ValueError("redirected output path")
+    if run.exists():
+        for path in [*run.iterdir(), *((run / "logs").glob("*") if not redirected(run / "logs") else ())]:
+            if redirected(path) or (path.is_file() and path.stat().st_nlink > 1):
+                raise ValueError("linked entry in output directory")
+    return run
+
+
+def prepare_output(run, standalone=False, tasks=()):
+    """Scope exclusions to named records produced by this run, never '*' or an entire tree."""
+    run.mkdir(parents=True, exist_ok=True)
+    ignore = run / ".gitignore"
+    if ignore.exists():
+        return
+    names = [".gitignore", "verify.json"]
+    if standalone:
+        names += ["logs/full.log", "logs/targeted.log"]
+    else:
+        names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
+                  "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
+                  "logs/suite.log"]
+        for task in tasks:
+            names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log")]
+    with ignore.open("x", encoding="utf-8", newline="\n") as fh:
+        fh.writelines("/" + name + "\n" for name in names)
+
+
+def pending_inputs(repo, run, plan, spec):
+    """Allow only the requested untracked plan and spec, never tracked edits."""
+    return {p.relative_to(repo).as_posix() for p in (Path(plan).resolve(), Path(spec).resolve() if spec else None)
+            if p and p.parent == run and p.name in ("plan.md", "spec.md")}

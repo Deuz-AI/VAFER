@@ -41,7 +41,7 @@ class StandaloneTests(unittest.TestCase):
                 ("full", build.FAIL, "FAIL"),
             ):
                 with self.subTest(scope=scope, command=command):
-                    folder = repo / "out" / scope
+                    folder = repo / ".vafer/verify/example" / scope
                     proc = subprocess.run([sys.executable, str(VERIFY), str(repo), str(folder),
                                            "--scope", scope, "--command", command], capture_output=True)
                     out = json.loads(proc.stdout)

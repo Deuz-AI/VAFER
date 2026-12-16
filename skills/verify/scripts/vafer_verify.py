@@ -10,6 +10,8 @@ import signal
 import subprocess
 import sys
 import time
+
+from vafer_workspace import output_dir, prepare_output
 from pathlib import Path
 
 def run_cmd(cmd: str, cwd, log: Path, timeout: int):
@@ -146,9 +148,14 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
 def standalone(repo, run, scope, command, timeout):
     if not repo.is_dir():
         raise ValueError("project folder not found")
+    run = output_dir(repo, run, standalone=True)
     if (run / "run.json").exists():
         raise ValueError("use build status for a Build run, choose another output folder")
-    run.mkdir(parents=True, exist_ok=True)
+    if (run / "verify.json").exists():
+        prior = read_record(run / "verify.json")
+        if prior.get("repo") != str(repo) or prior.get("scope") != scope or "cmd" not in prior:
+            raise ValueError("existing report is not a matching standalone verification")
+    prepare_output(run, standalone=True)
     report = {"scope": scope, "cmd": command, "repo": str(repo), "reasons": []}
     if not command.strip():
         report.update(result="INCOMPLETE", reasons=["no applicable test command found"])
@@ -172,7 +179,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
     try:
-        code, out = standalone(args.repo.resolve(), args.run.resolve(), args.scope, args.command, args.timeout)
+        code, out = standalone(args.repo.resolve(), args.run, args.scope, args.command, args.timeout)
     except (OSError, ValueError) as exc:
         code, out = 2, {"ok": False, "result": "INCOMPLETE", "error": str(exc)}
     print(json.dumps(out, ensure_ascii=False))

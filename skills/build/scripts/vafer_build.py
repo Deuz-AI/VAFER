@@ -31,6 +31,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_plan import WIDTH, estimate, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
+from vafer_workspace import output_dir, pending_inputs, prepare_output
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 
 TAIL = 30
@@ -57,7 +58,7 @@ def git(repo, *args) -> str:
 def is_ancestor(repo, commit, head="HEAD") -> bool:
     return bool(commit) and git_run(repo, "merge-base", "--is-ancestor", commit, head).returncode == 0
 
-def changed(repo) -> list:
+def changed(repo, allowed=()) -> list:
     """Repo-relative paths that differ from HEAD or are untracked, minus ignored files and untracked bytecode."""
     check = git_run(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     if check.returncode:
@@ -65,6 +66,8 @@ def changed(repo) -> list:
     raw = check.stdout.decode("utf-8", "replace")
     parts, out = iter(raw.split("\0")), []
     for entry in filter(None, parts):
+        if entry[:2] == "??" and entry[3:] in allowed:
+            continue
         out += [entry[3:]] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
         if entry[0] in "RC":  # a rename or copy is followed by its source path
             out.append(next(parts, ""))
@@ -92,6 +95,7 @@ def load(run: Path, *, reporting=False) -> dict:
     state = read_record(run / "run.json")
     if not {"plan", "repo", "branch", "base", "tasks", "suite"} <= state.keys() or not isinstance(state["tasks"], list):
         raise Refuse("invalid run.json, cannot verify the run")
+    output_dir(state["repo"], run)
     if branch_of(state["repo"]) != state["branch"]:
         raise Refuse(f"HEAD is not on {state['branch']}; switch back to it first")
     if not reporting and not current_inputs(state):
@@ -120,16 +124,12 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
     code, result = cmd_lint(plan, width, repo)
     if code:
         return code, result
-    run, repo = run.resolve(), repo.resolve()
+    repo = repo.resolve()
+    run = output_dir(repo, run)
     top = git(repo, "rev-parse", "--show-toplevel")
     if not os.path.samefile(top, repo):
         raise Refuse(f"repo must be the top of a git working tree: {top}")
-    if run == repo or run.is_relative_to(repo / ".git"):
-        raise Refuse("use a dedicated run folder outside .git")
-    run.mkdir(parents=True, exist_ok=True)
-    if run.is_relative_to(repo) and not (run / ".gitignore").exists():
-        (run / ".gitignore").write_text("*\n", encoding="utf-8")  # keeps the run folder out of git
-    if dirty := changed(repo):
+    if dirty := changed(repo, pending_inputs(repo, run, plan, result["spec"])):
         raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(dirty[:10]))
     old = load(run) if (run / "run.json").is_file() else None
     branch, created = branch_of(repo), False
@@ -149,6 +149,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
                 raise Refuse(f"branch {new} already exists; pick another run folder name")
             git(repo, "switch", "-q", "-c", new)
             branch, created = new, True
+    prepare_output(run, tasks=result["tasks"])
     state = {"repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "base": base, "goal": result["goal"],
              **{k: result[k] for k in ("spec", "criteria", "fingerprint", "suite", "tasks")}}
     groups = task_groups(run, state)
@@ -184,7 +185,6 @@ def task_groups(run, state):
     return groups
 
 def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
-    run = run.resolve()
     state = load(run)
     repo, tasks = state["repo"], {t["id"]: t for t in state["tasks"]}
     unknown = [i for i in ids if i not in tasks]
@@ -245,7 +245,6 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
                                   "stray": sorted(set(changed(repo)) - declared)}
 
 def cmd_package(run: Path, timeout: int):
-    run = run.resolve()
     state = load(run)
     repo, base = state["repo"], state["base"]
     head = git(repo, "rev-parse", "HEAD")
@@ -310,7 +309,6 @@ def review_findings(review: dict, repo: str, ranges: dict):
     return list(kept.values()), dropped, review.get("declined") or []
 
 def cmd_status(run: Path):
-    run = run.resolve()
     state = load(run, reporting=True)
     repo = state["repo"]
     notes = [f"## {t['id']}\n\n{read_text(log)}" for t in state["tasks"]

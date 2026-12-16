@@ -438,12 +438,12 @@ class HygieneTest(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, {"vafer_plan", "vafer_verify"})
-        for module in (SCRIPT.with_name("vafer_plan.py"), REPOSITORY / "skills/verify/scripts/vafer_verify.py"):
+        self.assertEqual(names - STDLIB, {"vafer_plan", "vafer_verify", "vafer_workspace"})
+        for module in (SCRIPT.with_name("vafer_plan.py"), *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
             tree = ast.parse(module.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
-                    self.assertIn(node.module.split(".")[0], STDLIB)
+                    self.assertIn(node.module.split(".")[0], STDLIB | {"vafer_workspace"})
                 if isinstance(node, ast.Import):
                     self.assertTrue(all(a.name.split(".")[0] in STDLIB for a in node.names))
         for word in ('"--no-verify"', '"push"', '"--force"', '"-f"'):  # git arguments the script never passes
