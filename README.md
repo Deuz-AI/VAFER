@@ -53,7 +53,14 @@ $vafer:verify Run the plan parser tests and report the scope.
 
 **Codex is a local preview.** Build runs one task at a time and makes local commits on a clean Git tree. Design, Plan, Debug and Verify run in the session. Deep Research uses Research's Deep mode. Brainstorm can run sequentially. Eval can prepare and score experiments. Live comparisons need isolated workers.
 
-For research alone in another project, copy `skills/research` into that project's `.agents/skills/` and select Research. The other entry points rely on this checkout.
+To use all thirteen skills in other projects, build a portable package from this checkout. Choose a new destination. Existing folders are never overwritten.
+
+```sh
+python scripts/package_codex.py .vafer/codex-package
+python scripts/package_codex.py .vafer/codex-package --verify
+```
+
+For a release, add `--tag v0.9.0` to the first command on a clean checkout at that tag. Back up any previous installation outside the skill search path. Copy the full package, including its hidden `.source` folder, to `<Codex skills directory>/vafer`. Verify the installed folder with the second command and start a new session. The selected project remains the working directory. See the [paired product checks](docs/behavior-checks.md) for the release scenarios.
 
 ### Automatic use
 
