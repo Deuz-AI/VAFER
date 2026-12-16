@@ -269,17 +269,25 @@ class StartTest(RepoCase):
 
 
 class GateTest(RepoCase):
-    def test_pass_commits_only_declared_files_and_reports_stray(self):
+    def test_refuses_stray_before_testing_then_commits_only_declared_files(self):
         self.start()
         self.write("src/t1.py", "x = 1\n")
         self.write("stray.txt", "not declared\n")
         self.write("staged.txt", "staged by an implementer\n")
         git(self.repo, "add", "staged.txt")
         code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual(code, 2, out)
+        for path in ("staged.txt", "stray.txt"):
+            self.assertIn(path, out["error"])
+        self.assertFalse((self.run / "ledger.jsonl").exists())
+        git(self.repo, "restore", "--staged", "staged.txt")
+        (self.repo / "staged.txt").unlink()
+        (self.repo / "stray.txt").unlink()
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.committed(), ["src/t1.py"])
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "T1: Write greet")
-        self.assertEqual(sorted(out["stray"]), ["staged.txt", "stray.txt"])
+        self.assertEqual(out["stray"], [])
         line = self.ledger()[-1]
         self.assertEqual((line["task"], line["status"], line["exit"]), ("T1", "pass", 0))
         self.assertEqual(line["commit"], git(self.repo, "rev-parse", "HEAD"))
@@ -288,16 +296,15 @@ class GateTest(RepoCase):
         self.start(plan(block("T1", run=FAIL), block("T2")))
         head = git(self.repo, "rev-parse", "HEAD")
         self.write("src/t1.py", "x = 1\n")
-        self.write("src/t2.py", "y = 2\n")
-        code, out = self.cli("gate", self.run, "--tasks", "T1,T2")
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
         self.assertEqual(code, 1)
-        self.assertEqual((out["failed"], out["passed"]), (["T1"], ["T2"]))
+        self.assertEqual((out["failed"], out["passed"]), (["T1"], []))
         t1 = out["results"][0]
         self.assertEqual((t1["status"], t1["exit"], t1["commit"]), ("fail", 3, None))
         self.assertIn("çalıştı", t1["tail"])
         self.assertIn("çalıştı", (self.run / "logs" / "T1.log").read_text(encoding="utf-8"))
-        self.assertEqual(git(self.repo, "rev-parse", "HEAD~1"), head)  # only T2 committed
-        self.assertIn("src/t1.py", git(self.repo, "status", "--porcelain"))
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+        self.assertIn("src/t1.py", git(self.repo, "status", "--porcelain", "-uall"))
 
     def test_timeout_and_failing_commit_hook_are_fails(self):
         self.start(plan(block("T1", run='python -c "import time; time.sleep(30)"'), block("T2")))
@@ -305,23 +312,25 @@ class GateTest(RepoCase):
         hook.write_text("#!/bin/sh\necho hook says no\nexit 1\n", encoding="utf-8", newline="\n")
         hook.chmod(0o755)
         head = git(self.repo, "rev-parse", "HEAD")
-        self.write("src/t2.py", "y = 2\n")
-        code, out = self.cli("gate", self.run, "--tasks", "T1,T2", "--timeout", "2")
-        self.assertEqual((code, out["failed"]), (1, ["T1", "T2"]))
-        self.assertEqual([r.get("reason") for r in out["results"]],
-                         ["timeout", "git add or commit failed; see the log"])
+        code, out = self.cli("gate", self.run, "--tasks", "T1", "--timeout", "2")
+        self.assertEqual((code, out["failed"]), (1, ["T1"]))
+        self.assertEqual(out["results"][0]["reason"], "timeout")
         self.assertLess(out["results"][0]["seconds"], 20)
-        self.assertIn("hook says no", out["results"][1]["tail"])
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T2")
+        self.assertEqual((code, out["failed"]), (1, ["T2"]))
+        self.assertEqual(out["results"][0]["reason"], "git add or commit failed; see the log")
+        self.assertIn("hook says no", out["results"][0]["tail"])
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
 
     def test_a_pass_that_changed_no_declared_file_is_a_fail(self):
-        self.start(plan(block("T1", files="src"), block("T2")))  # a folder in Files slips past lint
-        self.write("src/t1.py", "x = 1\n")
-        self.write("src/t2.py", "y = 2\n")
-        code, out = self.cli("gate", self.run, "--tasks", "T1,T2")
-        self.assertEqual((code, out["failed"], out["passed"]), (1, ["T1"], ["T2"]))
+        self.start(plan(block("T1"), block("T2")))
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual((code, out["failed"], out["passed"]), (1, ["T1"], []))
         self.assertIn("no declared file changed", out["results"][0]["reason"])
-        commit = out["results"][1]["commit"]
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T2")
+        commit = out["results"][0]["commit"]
         code, out = self.cli("gate", self.run, "--tasks", "T2")  # a rerun after a lost gate report keeps the pass
         self.assertEqual((code, out["results"][0]["commit"]), (0, commit))
 
@@ -438,8 +447,8 @@ class HygieneTest(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, {"vafer_plan", "vafer_verify", "vafer_workspace"})
-        for module in (SCRIPT.with_name("vafer_plan.py"), *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
+        self.assertEqual(names - STDLIB, {"vafer_delivery", "vafer_plan", "vafer_verify", "vafer_workspace"})
+        for module in (SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
             tree = ast.parse(module.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
