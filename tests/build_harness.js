@@ -48,6 +48,13 @@ function integrationStep(kind, who, prompt) {
     if (path.relative(repo, file).startsWith('..') || !prompt.includes(name)) throw new Error(name)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, data)
+    if (name.startsWith('tests/') && prompt.includes(who + '-red.log')) {
+      const args = ['-m', 'unittest', 'discover', '-s', 'tests', '-p', path.basename(name)]
+      const red = spawnSync(scenario.python, args, {cwd:repo, encoding:'utf8'})
+      if (red.status !== 1 || !red.stderr.includes('FAILED')) throw new Error('missing failing test')
+      fs.mkdirSync(path.join(run, 'logs'), {recursive:true})
+      fs.writeFileSync(path.join(run, 'logs', who + '-red.log'), args.join(' ') + '\n' + red.stderr)
+    }
   }
   return { status: 'done', files: Object.keys(edits), rulings: [] }
 }

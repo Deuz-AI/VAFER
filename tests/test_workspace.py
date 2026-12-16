@@ -70,6 +70,29 @@ class WorkspaceTests(build.RepoCase):
             verify.standalone(self.repo, path, "full", build.OK, 10)
         self.assertEqual((path / "verify.json").read_text(), "{}")
 
+    def test_unowned_standalone_logs_are_preserved(self):
+        for scope in ("targeted", "full"):
+            folder = self.repo / ".vafer/verify" / scope
+            log = folder / "logs" / f"{scope}.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("personal log", encoding="utf-8")
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                verify.standalone(self.repo, folder, scope, build.OK, 10)
+            self.assertEqual(log.read_text("utf-8"), "personal log")
+            self.assertFalse((folder / ".gitignore").exists())
+            self.assertFalse((folder / "verify.json").exists())
+
+    def test_new_build_preserves_ignored_outputs_before_switching(self):
+        log = self.run / "logs/T1.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("personal log", encoding="utf-8")
+        with (self.repo / ".git/info/exclude").open("a", encoding="utf-8") as f:
+            f.write("\n/.vafer/\n")
+        self.assertEqual(self.cli("start", self.run, self.plan, self.repo)[0], 2)
+        self.assertEqual(build.git(self.repo, "branch", "--show-current"), "main")
+        self.assertFalse((self.run / "run.json").exists())
+        self.assertEqual(log.read_text("utf-8"), "personal log")
+
     def test_directory_is_not_a_file(self):
         (self.repo / "src").mkdir()
         code, out = self.start(build.plan(build.block("T1", files="src")))

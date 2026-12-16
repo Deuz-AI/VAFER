@@ -41,21 +41,35 @@ def output_dir(repo, run, *, standalone=False):
     return run
 
 
-def prepare_output(run, standalone=False, tasks=()):
-    """Scope exclusions to named records produced by this run, never '*' or an entire tree."""
-    run.mkdir(parents=True, exist_ok=True)
-    ignore = run / ".gitignore"
-    if ignore.exists():
-        return
+def output_names(scope=None, tasks=()):
     names = [".gitignore", "verify.json"]
-    if standalone:
-        names += ["logs/full.log", "logs/targeted.log"]
+    if scope:
+        names.append(f"logs/{scope}.log")
     else:
         names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
                   "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
                   "logs/suite.log"]
         for task in tasks:
             names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log")]
+    return names
+
+
+def check_fresh_build(run, tasks):
+    """A new build may have a plan but owns no previous records, even when Git ignores them."""
+    for name in output_names(tasks=tasks):
+        if name not in (".gitignore", "plan.md", "spec.md") and (run / name).exists():
+            raise ValueError(f"existing build output {name}, use a fresh run folder")
+    if (run / "logs").exists() and not (run / "logs").is_dir():
+        raise ValueError("logs must be a directory")
+
+
+def prepare_output(run, scope=None, tasks=()):
+    """Scope exclusions to named records produced by this run, never '*' or an entire tree."""
+    run.mkdir(parents=True, exist_ok=True)
+    ignore = run / ".gitignore"
+    if ignore.exists():
+        return
+    names = output_names(scope, tasks)
     with ignore.open("x", encoding="utf-8", newline="\n") as fh:
         fh.writelines("/" + name + "\n" for name in names)
 

@@ -162,16 +162,23 @@ def standalone(repo, run, scope, command, timeout):
     run = output_dir(repo, run, standalone=True)
     if (run / "run.json").exists():
         raise ValueError("use build status for a Build run, choose another output folder")
+    if scope not in ("full", "targeted"):
+        raise ValueError("invalid verification scope")
+    log = run / "logs" / (scope + ".log")
+    prior = {}
     if (run / "verify.json").exists():
         prior = read_record(run / "verify.json")
         if prior.get("repo") != str(repo) or prior.get("scope") != scope or "cmd" not in prior:
             raise ValueError("existing report is not a matching standalone verification")
-    prepare_output(run, standalone=True)
+    if (log.parent.exists() and not log.parent.is_dir()) or (log.exists() and str(log) not in (prior.get("log"), prior.get("previous_log"))):
+        raise ValueError("existing log has no matching verification record, use a fresh folder")
+    prepare_output(run, scope=scope)
     report = {"scope": scope, "cmd": command, "repo": str(repo), "reasons": []}
     if not command.strip():
         report.update(result="INCOMPLETE", reasons=["no applicable test command found"])
+        if log.exists():
+            report["previous_log"] = str(log)
     else:
-        log = run / "logs" / (scope + ".log")
         code, seconds = run_cmd(command, repo, log, timeout)
         result = test_result(log, code)
         report.update(result=result, exit=code, seconds=seconds, log=str(log))

@@ -33,7 +33,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_delivery import inspect_run, payload, pending_reviews, record
 from vafer_plan import WIDTH, estimate, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
-from vafer_workspace import output_dir, pending_inputs, prepare_output
+from vafer_workspace import check_fresh_build, output_dir, pending_inputs, prepare_output
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 
 TAIL = 30
@@ -144,6 +144,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
     elif (run / "ledger.jsonl").exists():
         raise Refuse("ledger without run.json, start a new run")
     else:
+        check_fresh_build(run, result["tasks"])
         base = git(repo, "rev-parse", "HEAD")
         if branch in ("main", "master"):
             new = f"vafer-build/{slug(run.name)}"

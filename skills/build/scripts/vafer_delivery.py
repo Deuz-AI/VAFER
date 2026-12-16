@@ -26,6 +26,11 @@ def pending_reviews(run, state, history, done):
             continue
         try:
             review = json.loads((run / f"logs/{tid}-review.json").read_text(encoding="utf-8-sig"))
+            for suffix in ("-red.log", ".log"):
+                with (run / f"logs/{tid}{suffix}").open("rb") as stream:
+                    if not any(line.strip() for line in stream):
+                        review = None
+                        break
         except (OSError, ValueError):
             review = None
         if not (isinstance(review, dict) and review.get("task") == tid

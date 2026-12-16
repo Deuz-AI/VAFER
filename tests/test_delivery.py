@@ -57,9 +57,18 @@ class DeliverySafety(build.RepoCase):
         self.assertEqual(self.start(text)[1]["pending_reviews"], ["T1"])
         review = dict(commit=head, task="T1", reviewer="other", independent=True, met=True,
                       evidence="Reviewed assertions and scope", red="expected failure observed")
+        review_file = self.run / "logs/T1-review.json"
+        review_file.write_text(json.dumps(review))
+        self.assertEqual(status()["result"], "INCOMPLETE")
+        red = self.run / "logs/T1-red.log"
+        red.write_text("  \n")
+        self.assertEqual(status()["result"], "INCOMPLETE")
+        red.write_text("expected failure observed")
         for update in [dict(independent=False), dict(reviewer=""), dict(commit="old"), dict(red=""), {}]:
-            (self.run / "logs/T1-review.json").write_text(json.dumps({**review, **update}))
+            review_file.write_text(json.dumps({**review, **update}))
             self.assertEqual(status()["result"], "INCOMPLETE" if update else "PASS")
+        (self.run / "logs/T1.log").write_text("")
+        self.assertEqual(status()["result"], "INCOMPLETE")
 
     def test_parked_owner_blocks_another_task_on_the_same_file(self):
         self.start(build.plan(build.block("T1"), build.block("T2", files="src/t1.py")))
