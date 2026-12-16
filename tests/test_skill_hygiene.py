@@ -19,7 +19,7 @@ MAX_DESCRIPTION_CHARS = 450
 MAX_LISTED_DESCRIPTION_CHARS = 300  # every skill, 0.6.0: short enough to survive the skill listing's budget
 MAX_COMPATIBILITY_CHARS = 500
 MAX_SCRIPT_LINES = {"vafer_check.py": 703,  # was 700; +3 to read figures next to CJK text and in dd.mm.yyyy dates
-                    "vafer_assemble.py": 357}  # was 280; +74 for evidence, build --complete, the dispute-row warning and hedge-mismatch; +3 so a failed refetch keeps the good snapshot
+                    "vafer_assemble.py": 385}  # was 280; +74 for evidence, build --complete, the dispute-row warning and hedge-mismatch; +3 so a failed refetch keeps the good snapshot
 STDLIB = set(sys.stdlib_module_names) | {"__future__", "vafer_check", "pypdf"}  # pypdf is optional
 ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")

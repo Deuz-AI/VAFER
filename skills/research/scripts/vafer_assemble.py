@@ -27,10 +27,11 @@ from __future__ import annotations
 import argparse, concurrent.futures, datetime as dt, io, re, shutil, sys, tempfile, time, urllib.parse
 from pathlib import Path
 
+from vafer_check import URL_RX as URL
+
 TIMEOUT, DEADLINE = 20, 45  # seconds: per network operation, and for one whole download
 
 CITE = re.compile(r"\[(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–—]\s*\d+)?)*)\]")
-URL = re.compile(r"https?://[^\s<>()\[\]\"“”'«»]+")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 ENTRY = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+)\]:?\s+(.*)$|^\s*(\d+)\.\s+(.*)$")
 TITLES = ("sources", "references", "kaynaklar", "kaynakça")
@@ -78,7 +79,23 @@ def natural(path: Path) -> list:  # gap sections (g11) after the planned ones (s
 def first_line(path: Path) -> str:
     return path.read_text(encoding="utf-8").lstrip("\ufeff").split("\n", 1)[0].strip() if path.is_file() else ""
 
-def build(run: Path, order=None, title="Kaynaklar", complete=False) -> dict:
+def ignore_research_outputs(run):
+    if run.parent.name != "research" or run.parent.parent.name != ".vafer":
+        return
+    ignore = run / ".gitignore"
+    if ignore.exists() or run.absolute() != run.resolve():
+        return
+    names = [".gitignore", "plan.md", "front.md", "back.md", "report.md", "share.md", "evidence.md",
+             "check.md", "conflicts.md", "pages/index.tsv", "before-edit/front.md"]
+    for folder in ("sections", "notes", "before-edit", "pages"):
+        for p in (run / folder).glob("*"):
+            if re.fullmatch(r"[sg]\d+\.md" if folder != "pages" else r"[a-f0-9]{12}\.(txt|failed)", p.name):
+                names.append(f"{folder}/{p.name}")
+    with ignore.open("x", encoding="utf-8", newline="\n") as fh:
+        fh.writelines(f"/{name}\n" for name in names)
+
+
+def build(run: Path, order=None, title="Kaynaklar", complete=False, share=False) -> dict:
     """Write <run>/report.md; return counts and warnings."""
     drafts = {p.stem: p for p in sorted((run / "sections").glob("*.md"), key=natural)}
     ids = [i for i in order if i in drafts] if order else list(drafts)
@@ -122,7 +139,12 @@ def build(run: Path, order=None, title="Kaynaklar", complete=False) -> dict:
             warnings.append(f"back.md: {n} table rows; keep at most {MAX_DISPUTES}: open disputes and those behind the answer")
     entries = [f"[{n}] {entry}" for n, entry in sorted(registry.values())]
     report = "\n\n".join(b for b in bodies if b) + f"\n\n## {title}\n\n" + "\n".join(entries) + "\n"
-    (run / "report.md").write_text(report, encoding="utf-8", newline="")
+    if share:
+        report = re.sub(r"(?im)^(\[\d+\]) .*file:///.*$", r"\1 Local reference withheld", report)
+        report = re.sub(r"(?i)file:///[^\s<>()\]]+", "[local path]", report)
+        report = re.sub(r"(?i)(?<!\w)(?:[a-z]:[/\\]|/(?:home|Users)/)[^\n\x60<>]*", "[local path]", report)
+    (run / ("share.md" if share else "report.md")).write_text(report, encoding="utf-8", newline="")
+    ignore_research_outputs(run)
     return {"sections": len(ids), "words": words, "sources": len(entries), "warnings": warnings}
 
 def evidence(run: Path, host=HOST) -> dict:
@@ -296,6 +318,7 @@ def main(argv=None) -> int:
     build_p.add_argument("run", type=Path)
     build_p.add_argument("--order", default="", help="comma-separated section ids")
     build_p.add_argument("--sources", default="Kaynaklar", help="heading of the merged sources list")
+    build_p.add_argument("--share", action="store_true", help="write share.md with local sources withheld")
     build_p.add_argument("--complete", action="store_true", help="leave out drafts that were cut off")
     evidence_p = sub.add_parser("evidence", help="write evidence.md from the Row: and Conflict: lines of the notes")
     evidence_p.add_argument("run", type=Path)
@@ -340,8 +363,8 @@ def main(argv=None) -> int:
         if not list((args.run / "sections").glob("*.md")):
             print(f"error: no section drafts in {args.run / 'sections'}", file=sys.stderr)
             return 2
-        result = build(args.run, [i.strip() for i in args.order.split(",") if i.strip()], args.sources, args.complete)
-        print(f"built report.md: {result['sections']} sections, {result['words']} words, {result['sources']} sources")
+        result = build(args.run, [i.strip() for i in args.order.split(",") if i.strip()], args.sources, args.complete, args.share)
+        print(f"built {'share.md' if args.share else 'report.md'}: {result['sections']} sections, {result['words']} words, {result['sources']} sources")
         print("\n".join(f"warning: {w}" for w in result["warnings"]) or "no warnings")
         return 0
     if not (args.run / "sections" / f"{args.id}.md").is_file() or not args.check.is_file():
