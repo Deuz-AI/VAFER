@@ -185,8 +185,10 @@ def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
         if key not in covered:
             flag("uncovered", None, f"{key} has no covering task")
     waves = make_waves(tasks, width=width)
+    costs = estimate(len(tasks), len(tasks))
+    costs["est_agents"] += sum(t["risk"] == "high" for t in tasks)
     return {"ok": not flags, "goal": head.get("Goal", ""), "suite": head.get("Suite", ""), "spec": head.get("Spec", ""),
-            "criteria": criteria, "tasks": tasks, "waves": waves, "flags": flags, **estimate(len(tasks), len(waves))}
+            "criteria": criteria, "tasks": tasks, "waves": waves, "flags": flags, **costs}
 
 def fingerprint(text, spec_text):
     return hashlib.sha256(json.dumps([text, spec_text], ensure_ascii=False).encode("utf-8")).hexdigest()

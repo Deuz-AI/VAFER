@@ -27,6 +27,14 @@ function integrationStep(kind, who, prompt) {
   }
   if (kind === 'start') return invoke('start')
   if (kind === 'gate' || kind === 'regate') return invoke('gate')
+  if (kind === 'check') {
+    const ledger = fs.readFileSync(path.join(run, 'ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+    const entry = ledger.reverse().find(e => e.task === who)
+    const review = {task:who, commit:entry.commit, independent:true, reviewer:'fixture', met:true,
+      red: 'fixture failing example', evidence: 'checked fixture assertions'}
+    fs.writeFileSync(path.join(run, 'logs', who + '-review.json'), JSON.stringify(review))
+    return {met: !invoke('status').pending_reviews.includes(who)}
+  }
   if (kind === 'review') {
     const pkg = invoke('package')
     const record = { head: pkg.head, criteria: scenario.evidence, findings: [], declined: [] }
@@ -45,10 +53,17 @@ function integrationStep(kind, who, prompt) {
 }
 
 async function agent(prompt, opts = {}) {
-  calls.push({ label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt })
+  const display = opts.label
+  const [id, action] = display.split(' · ')
+  const role = { 'Prepare the workspace':'start', 'Implement the plan':'impl', 'Repair failed checks':'fix',
+    'Test each change': /Rerun|tekrarla/.test(action) ? 'regate' : 'gate', 'Review risky changes':'check',
+    'Review the branch':'review' }[opts.phase]
+  opts.label = action ? role + ':' + id : role
+  calls.push({ display, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt })
   const [kind, who] = String(opts.label).split(':')
   if (scenario.edits) return integrationStep(kind, who, prompt)
   if ((scenario.fail || []).includes(opts.label)) throw new Error('stub failure')
+  if (kind === 'check') return {met:true}
   if (kind === 'start') return scenario.start
   if (kind === 'impl' || kind === 'fix') {
     const blocked = (scenario.blocked || []).includes(opts.label)

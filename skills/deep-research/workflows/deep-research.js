@@ -1,12 +1,12 @@
 export const meta = {
-  name: 'vafer-deep-research',
-  description: 'Deep web research: plan sections, research them in parallel, fill gaps, build a source-checked report',
+  name: 'research-and-verify-sources',
+  description: 'VAFER · Research each question, reconcile conflicting sources and check the report.',
   whenToUse: 'Started by the vafer:deep-research skill, which passes the question, date, run folder and script paths as args.',
   phases: [
-    { title: 'Plan', detail: 'split the question into sections and rows' },
-    { title: 'Research', detail: 'one researcher per section, in parallel; an editor follows each' },
-    { title: 'Gaps', detail: 'a critic names what is missing; gap researchers fill it' },
-    { title: 'Write', detail: 'merge the drafts, write the answer, run the source check' },
+    { title: 'Map the question', detail: 'split the question into sections and rows' },
+    { title: 'Check primary sources', detail: 'one researcher per section, in parallel; an editor follows each' },
+    { title: 'Resolve open questions', detail: 'a critic names what is missing; gap researchers fill it' },
+    { title: 'Verify the report', detail: 'merge the drafts, write the answer, run the source check' },
   ],
 }
 
@@ -30,6 +30,10 @@ const check = slash(A.check)
 const assemble = slash(A.assemble)
 const py = A.python || 'python'
 const lang = A.language || 'the language of the question'
+const say = (tr, en) => /^(tr(?:-|$)|t[uü]rk)/i.test(lang) ? tr : en
+const short = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 52)
+const sectionName = (s, tr, en) => [s.id.toUpperCase(), say(tr, en), short(s.title)].filter(Boolean).join(' · ')
+log('VAFER · ' + say('Kaynaklı Araştırma', 'Research Report') + ' — ' + short(A.question))
 const scope = A.scope ? `\nScope set by the user: ${A.scope}` : ''
 const H = /t[uü]rk/i.test(lang)
   ? { glance: 'Bir bakışta', conflicts: 'Ayrışan kaynaklar', unknowns: 'Bilinmeyenler', sources: 'Kaynaklar' }
@@ -208,33 +212,33 @@ const ask = async (prompt, opts) => {
 
 if (A.finish) {
   // a run cut off after its research (a usage limit, a closed session): the drafts are on disk, only the Write stage is missing
-  phase('Write')
+  phase('Verify the report')
   log('Finishing an interrupted run from the drafts on disk')
-  const w = await ask(writeBrief({}), { label: 'write', phase: 'Write', schema: WRITE, effort: 'high' })
+  const w = await ask(writeBrief({}), { label: say('Raporu yaz ve doğrula', 'Write and verify the report'), phase: 'Verify the report', schema: WRITE, effort: 'high' })
   if (!w) return { ok: false, error: `the writer did not finish; the drafts are in ${run}/sections/`, run, depth, agents }
   return { ok: true, finished: true, report: run + '/report.md', evidence: run + '/evidence.md', answer: w.answer, check: w.check, words: w.words, sources: w.sources, flags_open: w.flags_open, coverage: w.coverage || '', notes: w.notes || '', run, depth, agents }
 }
 
-phase('Plan')
-log(`Depth ${depth}: up to ${D.sections} section researchers${D.waves ? ` and ${D.waves} gap wave(s) of up to ${D.gaps}` : ', no gap wave'}`)
-const plan = await ask(planBrief, { label: 'plan', phase: 'Plan', schema: PLAN, effort: 'high' })
+phase('Map the question')
+log(say('Bölüm sınırı · ', 'Section limit · ') + D.sections + say(' / Eksik taraması · ', ' / Gap rounds · ') + D.waves)
+const plan = await ask(planBrief, { label: say('Araştırma kapsamını belirle', 'Define the research scope'), phase: 'Map the question', schema: PLAN, effort: 'high' })
 if (!plan || !Array.isArray(plan.sections) || !plan.sections.length) {
   return { ok: false, error: 'the planner returned no sections', run, agents }
 }
 const sections = plan.sections.slice(0, D.sections).map((s, i) => ({ ...s, id: 's' + (i + 1) }))
-log(`Plan: ${sections.length} sections, ${sections.reduce((n, s) => n + s.rows.length, 0)} rows`)
+log(sections.length + say(' bölüm · ', ' sections · ') + sections.reduce((n, s) => n + s.rows.length, 0) + say(' soru', ' questions'))
 
 const done = []
 const stopped = [] // sections whose editor failed, perhaps mid-edit: the writer puts the original back
 const written = (r) => r && !r.no_web && r.files_written !== false
 const wave = async (list, all, gap) => {
-  const stage = gap ? 'Gaps' : 'Research'
+  const stage = gap ? 'Resolve open questions' : 'Check primary sources'
   // each section is edited as soon as its research ends; a failed edit leaves the researcher's draft in place
   const results = await parallel(
     list.map((s) => async () => {
-      const r = await ask(researchBrief(s, all, plan.records, gap), { label: 'research:' + s.id, phase: stage, schema: RESEARCH, effort: 'medium' })
+      const r = await ask(researchBrief(s, all, plan.records, gap), { label: sectionName(s, 'Araştır', 'Research'), phase: stage, schema: RESEARCH, effort: 'medium' })
       if (written(r)) {
-        const e = await ask(editBrief(s), { label: 'edit:' + s.id, phase: stage, schema: EDIT, effort: 'low' })
+        const e = await ask(editBrief(s), { label: sectionName(s, 'Düzenle', 'Edit'), phase: stage, schema: EDIT, effort: 'low' })
         if (e && !e.kept) log(`${s.id}: the edit lost a fact, so the original draft stays`)
         if (!e) stopped.push(s.id)
       }
@@ -245,7 +249,7 @@ const wave = async (list, all, gap) => {
   return results.filter(Boolean)
 }
 
-phase('Research')
+phase('Check primary sources')
 const first = await wave(sections, sections, false)
 if (first.length && first.every((r) => r.no_web)) {
   return { ok: false, error: 'NO_WEB: the workflow agents have no web search tool', run, agents }
@@ -265,9 +269,9 @@ const allLeads = () => done.flatMap(({ r }) => r.leads || [])
 let waves = 0
 while (waves < D.waves) {
   waves += 1
-  phase('Gaps')
+  phase('Resolve open questions')
   const unsettled = allConflicts().filter((c) => !c.settled)
-  const crit = await ask(criticBrief(allRows(), unsettled, allLeads()), { label: 'critic:' + waves, phase: 'Gaps', schema: CRITIC, effort: 'high' })
+  const crit = await ask(criticBrief(allRows(), unsettled, allLeads()), { label: waves + ' · ' + say('Eksik kanıtları belirle', 'Find missing evidence'), phase: 'Resolve open questions', schema: CRITIC, effort: 'high' })
   const gaps = ((crit && crit.gaps) || []).slice(0, D.gaps).map((g, i) => ({ ...g, id: 'g' + waves + (i + 1) }))
   if (!gaps.length) {
     log(`Gap wave ${waves}: the critic found nothing material missing`)
@@ -278,10 +282,10 @@ while (waves < D.waves) {
 }
 if (lost.length) log(`Sections that did not finish: ${lost.join('; ')}`)
 
-phase('Write')
+phase('Verify the report')
 const rows = allRows()
 const ids = done.map((d) => d.s.id)
-const w = await ask(writeBrief({ ids, stopped, title: plan.title, conflicts: allConflicts(), open: rows.filter(isOpen), lost }), { label: 'write', phase: 'Write', schema: WRITE, effort: 'high' })
+const w = await ask(writeBrief({ ids, stopped, title: plan.title, conflicts: allConflicts(), open: rows.filter(isOpen), lost }), { label: say('Raporu yaz ve doğrula', 'Write and verify the report'), phase: 'Verify the report', schema: WRITE, effort: 'high' })
 const base = {
   run,
   depth,

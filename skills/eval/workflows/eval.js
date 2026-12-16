@@ -1,12 +1,12 @@
 export const meta = {
-  name: 'vafer-eval',
-  description: 'Run every prepared cell of a bench folder in one parallel wave, retry a failed cell once, then, when the spec has a judge metric, make the judge folders and run every judge the same way',
+  name: 'compare-prompt-versions',
+  description: 'VAFER · Run blinded trials, pair the results and compare prompt versions.',
   whenToUse: 'Started by the vafer:eval skill, which passes the args object that vafer_eval.py prep printed.',
   phases: [
-    { title: 'Run', detail: 'one agent per cell, all in parallel, each at its own effort and model' },
-    { title: 'Retry', detail: 'one more agent for each cell that failed or wrote nothing' },
-    { title: 'Pairs', detail: 'when judge is true: one agent at low effort runs the pairs command' },
-    { title: 'Judge', detail: 'one agent per judge folder, all in parallel, and one retry for each that failed' },
+    { title: 'Run blind trials', detail: 'one agent per cell, all in parallel, each at its own effort and model' },
+    { title: 'Retry missing trials', detail: 'one more agent for each cell that failed or wrote nothing' },
+    { title: 'Prepare blind pairs', detail: 'when judge is true: one agent at low effort runs the pairs command' },
+    { title: 'Compare the answers', detail: 'one agent per judge folder, all in parallel, and one retry for each that failed' },
   ],
 }
 
@@ -25,6 +25,10 @@ if (new Set(ids).size < ids.length) return { ok: false, error: 'two cells share 
 const slash = (x) => String(x).replace(/\\/g, '/').replace(/\/$/, '')
 const run = slash(A.run)
 const py = String(A.python)
+const say = (tr, en) => /^(tr(?:-|$)|t[uü]rk)/i.test(A.language) ? tr : en
+const titles = { run: say('Denemeyi çalıştır', 'Run trial'), rerun: say('Denemeyi tekrarla', 'Retry trial'),
+  judge: say('Yanıtları karşılaştır', 'Compare answers'), rejudge: say('Kararı yeniden değerlendir', 'Retry comparison') }
+log('VAFER · ' + say('Kör Karşılaştırma', 'Blind Comparison') + ' — ' + A.cells.length + say(' deneme', ' trials'))
 const web = A.web === true
 const script = slash(A.script)
 const SCORE = `${py} "${script}" score "${run}"`
@@ -71,12 +75,12 @@ It prints one JSON object. Reply through the structured output with its fields c
 let agents = 0
 const go = async (cell, label, ph) => {
   agents += 1
-  const opts = { label, phase: ph, schema: REPORT, effort: EFFORTS.includes(cell.effort) ? cell.effort : 'medium' }
+  const opts = { label: cell.id.toUpperCase() + ' · ' + titles[label.split(':')[0]], phase: ph, schema: REPORT, effort: EFFORTS.includes(cell.effort) ? cell.effort : 'medium' }
   if (cell.model) opts.model = cell.model
   try {
     return await agent(prompt(cell.id), opts)
   } catch (e) {
-    log(`${label} failed: ${String((e && e.message) || e).slice(0, 160)}`)
+    log(`${opts.label} failed: ${String((e && e.message) || e).slice(0, 160)}`)
     return null
   }
 }
@@ -98,17 +102,17 @@ const wave = async (list, tag, ph, retryPh) => {
   return lost
 }
 
-phase('Run')
-log(`${A.cells.length} cells in one wave${web ? ', web tools allowed' : ''}`)
-const lost = await wave(A.cells, 'run', 'Run', 'Retry')
+phase('Run blind trials')
+log(web ? say('Web erişimi açık', 'Web access enabled') : say('Çevrimdışı çalışma', 'Offline run'))
+const lost = await wave(A.cells, 'run', 'Run blind trials', 'Retry missing trials')
 const base = { run, cells: A.cells.length, lost }
 if (A.judge !== true) return { ok: true, ...base, agents, score: SCORE }
 
-phase('Pairs')
+phase('Prepare blind pairs')
 agents += 1
 let made = null
 try {
-  made = await agent(pairsPrompt, { label: 'pairs', phase: 'Pairs', schema: PAIRS, effort: 'low' })
+  made = await agent(pairsPrompt, { label: say('Kör çiftleri hazırla', 'Prepare blind pairs'), phase: 'Prepare blind pairs', schema: PAIRS, effort: 'low' })
 } catch (e) {
   log(`pairs failed: ${String((e && e.message) || e).slice(0, 160)}`)
 }
@@ -120,9 +124,9 @@ if (badJudge !== undefined) return fail('the pairs step gave a judge without an 
 
 let lostJudges = []
 if (judges.length) {
-  phase('Judge')
-  log(`${judges.length} judges in one wave`)
-  lostJudges = await wave(judges, 'judge', 'Judge', 'Judge')
+  phase('Compare the answers')
+  log(judges.length + say(" bağımsız değerlendirme", " independent comparisons"))
+  lostJudges = await wave(judges, 'judge', 'Compare the answers', 'Compare the answers')
 } else log('the pairs step made no judge folder')
 
 return { ok: true, ...base, judges: judges.length, lost_judges: lostJudges, agents, score: SCORE }

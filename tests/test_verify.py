@@ -117,7 +117,7 @@ class DeliveryTests(build.RepoCase):
         self.run.mkdir(parents=True)
         (self.run / "spec.md").write_bytes(SPEC.read_bytes())
         plan = self.run / "plan.md"
-        plan.write_text(PLAN, encoding="utf-8")
+        plan.write_text(PLAN.replace("Do: Test January", "Risk: high\nDo: Test January"), encoding="utf-8")
         args = {k: p.as_posix() for k, p in {"plan": plan, "repo": self.repo, "run": self.run,
                                              "script": build.SCRIPT}.items()}
         scenario = {"args": args, "python": sys.executable,
@@ -128,6 +128,7 @@ class DeliveryTests(build.RepoCase):
         command = ["node", str(build.HARNESS), str(build.WORKFLOW), json.dumps(scenario)]
         played = json.loads(subprocess.check_output(command, cwd=self.repo))
         self.assertEqual(played["result"]["result"], "PASS", played["logs"])
+        self.assertIn("check:T1", [c["label"] for c in played["calls"]])
         self.assertIn("AC1, AC2", played["calls"][1]["prompt"])
         self.assertIn("AC1, AC2, AC3", played["calls"][-1]["prompt"])
         self.assertEqual(self.status("PASS")["done"], ["T1", "T2"])

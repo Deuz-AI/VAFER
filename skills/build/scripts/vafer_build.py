@@ -165,7 +165,9 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
     waves = make_waves(result["tasks"], set(done + parked), width)
     remaining = [t for t in result["tasks"] if t["id"] not in done]
     verified = not remaining and cmd_status(run)[1]["ok"]
-    costs = estimate(len(remaining) - len(parked), len(waves))
+    count = len(remaining) - len(parked)
+    costs = estimate(count, count)
+    costs["est_agents"] += len(pending) + sum(t.get("risk") == "high" and t["id"] not in parked for t in remaining)
     if done and not waves and not verified:
         costs["est_agents"] += 1  # interrupted after the last gate, before a valid review
     return 0, {**result, "run": str(run), "repo": str(repo), "branch": branch, "created_branch": created,

@@ -14,7 +14,11 @@ let open = 0
 let widest = 0
 
 async function agent(prompt, opts = {}) {
-  calls.push({ label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, schema: opts.schema, prompt })
+  const display = opts.label
+  const [id, action] = display.split(' · ')
+  const role = id.startsWith('J') ? 'judge' : 'run'
+  opts.label = !action ? 'pairs' : (/Retry|tekrarla|yeniden/.test(action) ? 're' : '') + role + ':' + id.toLowerCase()
+  calls.push({ display, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, schema: opts.schema, prompt })
   open += 1
   widest = Math.max(widest, open)
   await new Promise((r) => setTimeout(r, 5))

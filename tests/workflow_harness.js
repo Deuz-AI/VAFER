@@ -17,7 +17,11 @@ const section = (n) => ({
 })
 
 async function agent(prompt, opts = {}) {
-  calls.push({ label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt })
+  const display = opts.label
+  const [id, action] = display.split(' · ')
+  opts.label = !action ? (opts.phase === 'Map the question' ? 'plan' : 'write')
+    : (/^\d+$/.test(id) ? 'critic' : /Edit|Düzenle/.test(action) ? 'edit' : 'research') + ':' + id.toLowerCase()
+  calls.push({ display, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt })
   const kind = String(opts.label).split(':')[0]
   if ((scenario.fail || []).includes(opts.label)) throw new Error('stub failure')
   if (kind === 'plan') return scenario.plan === null ? null : { title: 'Title', records: 'records', sections: Array.from({ length: scenario.planned || 3 }, (_, i) => section(i + 1)) }

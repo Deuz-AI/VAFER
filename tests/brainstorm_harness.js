@@ -9,7 +9,12 @@ const logs = []
 const perAgent = scenario.perAgent || 2
 
 async function agent(prompt, opts = {}) {
-  calls.push({ label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt })
+  const display = opts.label
+  const [id] = display.split(' · ')
+  const score = {'Değeri puanla':'value','Uygulanabilirliği puanla':'feasibility','Özgünlüğü puanla':'novelty'}
+  opts.label = opts.phase === 'Explore perspectives' ? 'idea:' + id : opts.phase === 'Combine ideas' ? 'build:' + id
+    : opts.phase === 'Present the shortlist' ? 'write' : /^Rate |puanla$/.test(display) ? 'judge:' + (score[display] || display.slice(5)) : 'curate'
+  calls.push({ display, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt })
   const [kind, who] = String(opts.label).split(':')
   if ((scenario.fail || []).includes(opts.label) || (scenario.fail || []).includes(kind)) throw new Error('stub failure')
   if (kind === 'idea' || kind === 'build') {
