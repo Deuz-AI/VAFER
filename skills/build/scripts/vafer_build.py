@@ -173,11 +173,13 @@ def passed(state, task, entry):
             and is_ancestor(state["repo"], sha) and is_ancestor(state["repo"], state["base"], sha))
 
 def task_groups(run, state):
-    groups = {"done": [], "failed": [], "parked": [], "skipped": []}
+    groups = {"done": [], "failed": [], "parked": [], "skipped": [], "incomplete": []}
     by = ledger(run) if current_inputs(state) else {}
     for t in state["tasks"]:
         entries = by.get(t["id"], [])
         fails = sum(e.get("status") == "fail" for e in entries)
+        if entries and all(e.get("result") == "INCOMPLETE" for e in entries):
+            groups["incomplete"].append(t["id"])
         if entries and passed(state, t, entries[-1]):
             groups["done"].append(t["id"])
         else:
@@ -207,11 +209,12 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
         else:
             code, seconds = run_cmd(t["run"], repo, log, timeout)
         status, commit, reason = "fail", None, ("timeout" if code is None else f"exit {code}")
+        outcome = test_result(log, code)
         if tid in blocked:
             reason = "implementer blocked"
-        elif test_result(log, code) == "INCOMPLETE":
+        elif outcome == "INCOMPLETE":
             reason = "no tests discovered"
-        elif code == 0:
+        elif outcome == "PASS":
             if not current_inputs(state) or branch_of(repo) != state["branch"]:
                 raise Refuse("inputs or branch changed during gate")
             now = set(changed(repo))
@@ -231,7 +234,7 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
                 status, commit, reason = "pass", (git(repo, "rev-parse", "HEAD") if mine else kept[-1]), None
             else:
                 reason = "git add or commit failed; see the log"
-        entry = {"task": tid, "status": status, "commit": commit, "cmd": t["run"], "exit": code, "seconds": seconds,
+        entry = {"task": tid, "status": status, "result": outcome if status == "pass" or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": t["run"], "exit": code, "seconds": seconds,
                  "fingerprint": state["fingerprint"],
                  **({"reason": reason} if reason else {})}
         with open(run / "ledger.jsonl", "a", encoding="utf-8") as fh:

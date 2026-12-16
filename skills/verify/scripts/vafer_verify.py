@@ -39,10 +39,21 @@ EMPTY = re.compile(r"^\s*(?:Ran 0 tests?\b|no tests? (?:ran|found|collected|disc
                    r"collected 0 items?\b|# tests 0\b|0 passing\b)", re.I | re.M)
 
 
+CARGO = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;", re.M)
+
+
 def test_result(log, code):
     """A runner can exit zero without discovering a single test."""
     output = log.read_bytes().decode("utf-8", "replace").partition("\n")[2]
-    if code in (0, 1, 5) and EMPTY.search(output):
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    targets = CARGO.findall(output)
+    if targets:
+        if code != 0 or any(int(failed) for _, failed, _ in targets):
+            return "FAIL"
+        return "PASS" if any(int(passed) for passed, _, _ in targets) else "INCOMPLETE"
+    if code == 0 and re.search(r"^running 0 tests?\s*$", output, re.M):
+        return "INCOMPLETE"
+    if code in (0, 5) and EMPTY.search(output):
         return "INCOMPLETE"
     ran = re.search(r"^Ran (\d+) tests? in ", output, re.M)
     skipped = re.search(r"^OK \(skipped=(\d+)\)", output, re.M)
@@ -93,7 +104,7 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
     failures, missing = [], []
     if not inputs_current:
         missing.append("plan or spec changed or unverified")
-    if groups["failed"] or groups["parked"]:
+    if (set(groups["failed"] + groups["parked"]) - set(groups.get("incomplete", []))):
         failures.append("failed or parked tasks")
     if not state["tasks"] or len(groups["done"]) != len(state["tasks"]):
         missing.append("incomplete tasks or missing commits")
