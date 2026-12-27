@@ -55,7 +55,7 @@ class Distribution(unittest.TestCase):
                 "Goal: Count one item\nSuite: python -m unittest\nSpec: spec.md\n\n## T1: Count one item\n"
                 "Files: demo.py\nNeeds: none\nCovers: AC1\nRun: python -m unittest\n"
                 "Effort: low\nDo: Count and verify one item.\n", encoding="utf-8")
-            for command in ([source / "build/scripts/vafer_build.py", "lint", "plan.md", "--width", "1"],
+            for command in ([source / "build/scripts/vafer_build.py", "lint", "plan.md"],
                             [source / "verify/scripts/vafer_verify.py", ".", ".vafer/verify/demo",
                              "--command", "python -m unittest discover -v"]):
                 run = subprocess.run([sys.executable, *command], cwd=project, text=True, capture_output=True)

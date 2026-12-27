@@ -1,6 +1,7 @@
 """Exercise the packaged scripts in throwaway repositories without an agent or a plugin host."""
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -130,8 +131,8 @@ class DeliveryTests(build.RepoCase):
         played = json.loads(subprocess.check_output(command, cwd=self.repo))
         self.assertEqual(played["result"]["result"], "PASS", played["logs"])
         self.assertIn("check:T1", [c["label"] for c in played["calls"]])
-        self.assertIn("AC1, AC2", played["calls"][1]["prompt"])
-        self.assertIn("AC1, AC2, AC3", played["calls"][-1]["prompt"])
+        for call, found in ((played["calls"][1], ["AC1", "AC2"]), (played["calls"][-1], ["AC1", "AC2", "AC3"])):
+            self.assertEqual(re.findall(r"^- (AC\d+): ", call["brief"], re.M), found)
         self.assertEqual(self.status("PASS")["done"], ["T1", "T2"])
         resumed = json.loads(subprocess.check_output(command, cwd=self.repo))
         self.assertEqual([c["label"] for c in resumed["calls"]], ["start"])
@@ -151,7 +152,7 @@ class DeliveryTests(build.RepoCase):
         spec = self.run / "spec.md"
         spec.write_bytes(SPEC.read_bytes())
         code, out = self.start(PLAN)
-        self.assertEqual((code, out["waves"]), (0, [["T1"], ["T2"]]), out)
+        self.assertEqual((code, [t["id"] for t in out["tasks"]]), (0, ["T1", "T2"]), out)
         self.write("tests/test_export.py", TEST_EXPORT)
         self.write("export.py", "def export(rows): return ''\n")
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T1")[0], 1)
@@ -159,7 +160,7 @@ class DeliveryTests(build.RepoCase):
         self.write("export.py", EXPORT)
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T1")[0], 0)
         resumed = self.start(PLAN)[1]
-        self.assertEqual((resumed["done"], resumed["waves"]), (["T1"], [["T2"]]))
+        self.assertEqual((resumed["done"], [t["id"] for t in resumed["tasks"]]), (["T1"], ["T2"]))
         self.write("tests/test_save.py", TEST_WRITE)
         self.write("save.py", WRITE)
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T2")[0], 0)
@@ -248,7 +249,7 @@ class DeliveryTests(build.RepoCase):
         self.cli("gate", self.run, "--tasks", "T1", "--blocked", "T1")
         resume = self.start()[1]
         self.assertEqual(resume["parked"], ["T1"])
-        self.assertNotIn("T1", sum(resume["waves"], []))
+        self.assertEqual([t["id"] for t in resume["tasks"]], ["T2", "T3"])
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T3")[0], 2)
 
 

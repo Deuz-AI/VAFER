@@ -3,13 +3,14 @@
 
 Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 refused or bad input
 (then the object is {"ok": false, "error": "..."}).
-  lint <plan.md> [--width 6]  -> {ok, goal, suite, spec, tasks, waves, flags, est_agents, est_minutes}; exit 1 on
-      flags. tasks: [{id, title, files, needs, consumes, produces, covers, run, effort, do}]; waves: [["T1", "T2"], ["T3"]];
-      flags: [{kind, task, detail}]; est_agents = tasks + waves + 2 (implementers, gates, start, review), or 1.
-  start <run> <plan.md> <repo> [--width 6] [--python python]  -> the lint fields plus {run, repo, branch, created_branch, base, done}.
+  lint <plan.md>  -> {ok, goal, suite, spec, tasks, flags, est_agents, est_minutes}; exit 1 on flags.
+      tasks: [{id, title, files, needs, consumes, produces, covers, run, proof, risk, effort, do}] in plan order, which
+      is build order; flags: [{kind, task, detail}]; est_agents: start, one per task and per high-risk task, review.
+  start <run> <plan.md> <repo> [--python python]  -> the lint fields plus {run, repo, branch, created_branch, base, done,
+      verified, parked, held, retrying, pending_reviews}. tasks and the estimates cover only what is still to build,
+      as {id, title, files, needs, risk, effort}; held: the files of parked tasks, which no other task may touch.
       Refuses a dirty tree, creates vafer-build/<run name> when on main or master, records the base and resumes
-      from <run>/ledger.jsonl: tasks, waves and the estimates cover only the tasks still to build. --python is the
-      launcher in the commands that a brief prints; a resume keeps it.
+      from <run>/ledger.jsonl. --python is the launcher in the commands that a brief prints; a resume keeps it.
   brief <run> implement|check|review [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
       It changes no project file and refuses when the role has nothing to do now.
   gate <run> --tasks T1 [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
@@ -49,7 +50,7 @@ from vafer_brief import cmd_brief
 from vafer_card import render
 from vafer_delivery import DIFF, changed, git, git_run, inspect_run, interrupted, pending_reviews, record
 from vafer_gate import cmd_gate
-from vafer_plan import WIDTH, criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, make_waves, norm_path, read_text
+from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, norm_path, read_text
 from vafer_proof import restore
 from vafer_run import Refuse, branch_of, current_inputs, is_ancestor, ledger, load, patches, proofs, task_groups, unrecorded
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
@@ -66,17 +67,17 @@ def slug(name: str) -> str:
     ascii_name = unicodedata.normalize("NFKD", name.replace("ı", "i")).encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "run"
 
-def cmd_lint(plan: Path, width: int, repo=None):
+def cmd_lint(plan: Path, repo=None):
     if not plan.is_file():
         raise Refuse(f"plan not found: {plan}")
-    result = lint_file(plan, width, repo)
+    result = lint_file(plan, repo)
     return (0 if result["ok"] else 1), result
 
-def cmd_start(run: Path, plan: Path, repo: Path, width: int, python=None):
+def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     repo = repo.resolve()
     run = output_dir(repo, run)
     restore(repo, run)
-    code, result = cmd_lint(plan, width, repo)
+    code, result = cmd_lint(plan, repo)
     if code:
         return code, result
     top = git(repo, "rev-parse", "--show-toplevel")
@@ -106,26 +107,25 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int, python=None):
     created_run = not run.exists()
     prepare_output(run, tasks=result["tasks"])
     manifest = read_record(SCRIPTS.parents[2] / ".claude-plugin/plugin.json")
+    python = " ".join((python or "").split())
+    if " " in python and Path(python).is_file():
+        python = f'"{python}"'  # a path, not a launcher with an option such as py -3
     state = {"version": manifest.get("version", "unknown"),
              "repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "base": base, "goal": result["goal"],
-             "python": " ".join((python or "").split()) or (old or {}).get("python") or "python",
+             "python": python or (old or {}).get("python") or "python",
              **{k: result[k] for k in ("spec", "criteria", "fingerprint", "suite", "tasks")}}
     groups = task_groups(run, state)
     done, parked = groups["done"], groups["parked"]
     (run / "run.json").write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
     record(run, state, "resume" if old else "start", "ready", created=created_run)
     pending = pending_reviews(run, state, ledger(run), done)
-    waves = make_waves(result["tasks"], set(done + parked), width)
-    remaining = [t for t in result["tasks"] if t["id"] not in done]
-    verified = not remaining and cmd_status(run)[1]["ok"]
-    count = len(remaining) - len(parked)
-    costs = estimate(count, count)
-    costs["est_agents"] += len(pending) + sum(t.get("risk") == "high" and t["id"] not in parked for t in remaining)
-    if done and not waves and not verified:
-        costs["est_agents"] += 1  # interrupted after the last gate, before a valid review
+    left = [{key: t[key] for key in ("id", "title", "files", "needs", "risk", "effort")}
+            for t in result["tasks"] if t["id"] not in done + parked]
+    verified = not left and not parked and cmd_status(run)[1]["ok"]
     return 0, {**result, "run": str(run), "repo": str(repo), "branch": branch, "created_branch": created,
-               "base": base, "done": done, "verified": verified, "tasks": remaining, "waves": waves,
-               "pending_reviews": pending, "parked": parked, "retrying": groups["failed"], **costs}
+               "base": base, "done": done, "verified": verified, "tasks": left, "pending_reviews": pending,
+               "parked": parked, "held": [f for t in result["tasks"] if t["id"] in parked for f in t["files"]],
+               "retrying": groups["failed"], **estimate(left, len(pending), final=(left or done) and not verified)}
 
 def cmd_package(run: Path, timeout: int):
     state = load(run)
@@ -249,8 +249,6 @@ def main(argv=None) -> int:
         p = sub.add_parser(name)
         for place in places:
             p.add_argument(place, type=Path)
-        if name in ("lint", "start"):
-            p.add_argument("--width", type=int, default=WIDTH)
         if name in ("gate", "package"):
             p.add_argument("--timeout", type=int, default=600 if name == "gate" else 1800)
     sub.choices["start"].add_argument("--python")
@@ -261,8 +259,8 @@ def main(argv=None) -> int:
     try:
         a = parser.parse_args(argv)
         code, out = {"doctor": lambda: inspect_run(a.run), "finish": lambda: inspect_run(a.run),
-                     "lint": lambda: cmd_lint(a.plan, a.width),
-                     "start": lambda: cmd_start(a.run, a.plan, a.repo, a.width, a.python),
+                     "lint": lambda: cmd_lint(a.plan),
+                     "start": lambda: cmd_start(a.run, a.plan, a.repo, a.python),
                      "gate": lambda: cmd_gate(a.run, items(a.tasks, r"[,;\s]+"), a.timeout, items(a.blocked), a.reason),
                      "brief": lambda: (0, cmd_brief(a.run, a.role, a.task)),
                      "package": lambda: cmd_package(a.run, a.timeout), "status": lambda: cmd_status(a.run)}[a.cmd]()

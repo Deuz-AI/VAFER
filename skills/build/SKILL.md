@@ -19,7 +19,7 @@ Follow vafer:workspace. Work in place with one writer. Announce a short goal in 
 3. Save the plan as `plan.md` in the run folder `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/`, which the script keeps out of git.
 4. Lint it: `python "<this skill's folder>/scripts/vafer_build.py" lint "<run>/plan.md"`. Resolve flags before starting. Reconfirm material changes to an approved plan.
 5. The working tree must be clean apart from the run folder; ask the user to commit or stash changes. `.gitignore` should cover build output such as `__pycache__`; stray files block a resume.
-6. Show tasks, waves, `est_agents` and `est_minutes` once. Failed tasks add one fixer each and one re-gate per affected wave. Approval of the presented plan includes launch and cost. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes. Planning alone grants no permission to execute.
+6. Show tasks, `est_agents` and `est_minutes` once. Each failed first attempt adds one agent. Approval of the presented plan includes launch and cost. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes. Planning alone grants no permission to execute.
 
 ## Launch
 
@@ -46,7 +46,7 @@ The call returns at once with a run id; note it. The result arrives later as a t
 
 1. **Start.** Check plan and spec fingerprints, clean tree and branch. On main/master create `vafer-build/<run name>`.
 2. **Build.** One task at a time. Write the failing test first, then change only declared files.
-3. **Gate.** Test one task, rerun its test without the change and commit. A test that still passes is refused. New Python functions are emptied when the first rerun shows too little. Other edits block the test. For `Risk: high`, require vafer:review before the next writer.
+3. **Gate.** The implementer runs it once: test the task, rerun its test without the change and commit. A test that still passes is refused. New Python functions are emptied when the first rerun shows too little. Other edits block the test. For `Risk: high`, require vafer:review before the next writer.
 4. **Fix.** Give each failed task one `vafer:debug` attempt. Park second failures and skip dependent or overlapping tasks.
 5. **Review.** The reviewer calls `package`, checks the diff against the spec, writes `review.json` for the returned HEAD with criterion evidence, reads the test of each weak task into `proof`, judges exemptions and runs `status`. Skipping review is for smoke tests only.
 

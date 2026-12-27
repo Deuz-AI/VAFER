@@ -18,12 +18,12 @@ class ProgressTests(unittest.TestCase):
                     self.assertTrue(all(6 <= len(s) <= 85 and "\n" not in s for s in labels), labels)
                     self.assertEqual(len(labels), len(set(labels)), labels)
                     self.assertTrue(all(" " in c["phase"] for c in play["calls"]))
-                    self.assertFalse(any("impl:" in s or "gate:" in s for s in labels))
+                    self.assertFalse(any("impl:" in s or "record:" in s for s in labels))
                     if lang == "Türkçe":
                         self.assertRegex(" ".join(labels), "[çğıöşüİ]")
                         if module is build:
                             self.assertIn("T1 · Uygula · Write greet", labels)
-                            self.assertIn("T1 · Testleri çalıştır", labels)
+                            self.assertEqual(labels[-1], "Dalın tamamını incele")
                         if module is research:
                             self.assertIn("S1 · Araştır · Section 1", labels)
                         if module is ideas:
@@ -33,12 +33,14 @@ class ProgressTests(unittest.TestCase):
         start = copy.deepcopy(build.START)
         start["tasks"][0].update(risk="high", effort="low")
         result = build.WorkflowTest().play(start=start, gateFails={"T1":1})
-        self.assertEqual([c["label"] for c in result["calls"]][:7],
-                         ["start", "impl:T1", "gate:T1", "fix:T1", "regate:T1", "check:T1", "impl:T2"])
-        self.assertEqual(len({c["display"] for c in result["calls"]}), len(result["calls"]))
-        check = next(c["prompt"] for c in result["calls"] if c["label"] == "check:T1")
-        self.assertIn("logs/T1-removed.log", check)
-        self.assertNotIn("T1-red.log", check)
+        self.assertEqual([c["label"] for c in result["calls"]][:5], ["start", "impl:T1", "fix:T1", "check:T1", "impl:T2"])
+        for lang, words in (("Türkçe", ("Uygula", "Sonucu kaydet", "Düzelt", "Sonucu yeniden kaydet")),
+                            ("English", ("Implement", "Record the result", "Fix", "Record the result again"))):
+            played = build.WorkflowTest().play(args={**build.ARGS, "language": lang}, fail=["impl:T1", "fix:T1"])
+            labels = [c["display"] for c in played["calls"]]
+            self.assertEqual([s.split(" · ")[:2] for s in labels[1:5]], [["T1", word] for word in words])
+            self.assertEqual(len(set(labels)), len(labels))
+            self.assertEqual([c["phase"] for c in played["calls"][1:5]], ["Implement the plan"] * 2 + ["Repair failed checks"] * 2)
         failed = build.WorkflowTest().play(start=start, fail=["check:T1"])
         self.assertFalse(failed["result"]["ok"])
         self.assertNotIn("impl:T2", [c["label"] for c in failed["calls"]])

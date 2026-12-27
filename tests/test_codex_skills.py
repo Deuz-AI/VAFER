@@ -31,6 +31,13 @@ class CodexSkillTests(unittest.TestCase):
                 for path in targets:
                     self.assertTrue(path.is_relative_to(ROOT) and path.is_file(), path)
 
+    def test_plan_and_build_name_no_option_or_step_that_is_gone(self):
+        for folder in (ADAPTERS, ROOT / "skills"):
+            for name in ("plan", "build"):
+                text = (folder / name / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIsNone(re.search(r"--width|\bwaves?\b|re-gate|adım", text), (folder, name))
+        self.assertNotIn("Waves", (ROOT / "skills/build/references/plan-format.md").read_text(encoding="utf-8"))
+
     def test_selector_prompts_address_the_expected_project_skill(self):
         prompts = list(ADAPTERS.glob("*/agents/openai.yaml"))
         self.assertGreater(len(prompts), 0)

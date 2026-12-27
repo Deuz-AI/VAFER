@@ -1,4 +1,4 @@
-"""Plan grammar, dependency checks and scheduling for VAFER Build."""
+"""Plan grammar, dependency checks and estimates for VAFER Build."""
 from __future__ import annotations
 
 import hashlib
@@ -6,8 +6,8 @@ import json
 import re
 from pathlib import Path
 
-MAX_TASKS, WIDTH = 12, 6
-EFFORTS = ("low", "medium", "high")
+MAX_TASKS = 12
+MINUTES = {"low": 2, "medium": 3, "high": 10}  # per task, by its effort
 TASK_HEAD = re.compile(r"^##\s+(T\d+)\s*:\s*(.*?)\s*$")
 HEAD_FIELD = re.compile(r"^\s*\**(Goal|Suite|Spec)\**\s*:\**\s*(.*?)\s*$", re.I)
 TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Proof|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
@@ -121,31 +121,13 @@ def parse(text: str):
                       "do": "\n".join(r["do"] or []).strip()})
     return head, tasks, ([cur and cur["id"]] if fence else [])  # the task holding a fence that never closed
 
-def make_waves(tasks, done=(), width=WIDTH) -> list:
-    """Dependency layers in plan order, each split so a wave shares no file and holds at most width tasks."""
-    layer = {}
-    for t in tasks:
-        if t["id"] not in done:
-            layer[t["id"]] = 1 + max([layer[n] for n in t["needs"] if n in layer] or [-1])
-    waves = []
-    for level in sorted(set(layer.values())):
-        buckets = []
-        for t in tasks:
-            if layer.get(t["id"]) != level or t["id"] in done:
-                continue
-            files = {p.casefold() for p in t["files"]}
-            b = next((b for b in buckets if len(b[0]) < width and not b[1] & files), None)
-            if b is None:
-                buckets.append(b := ([], set()))
-            b[0].append(t["id"])
-            b[1].update(files)
-        waves += [b[0] for b in buckets]
-    return waves
+def estimate(tasks, reviews=0, final=True) -> dict:
+    """Agents: one at the start, one per task, one per high-risk task and per review still open, and the final reviewer.
+    Minutes: measured medians per effort, on top of ten for the start, the suite and the final review."""
+    return {"est_agents": 1 + len(tasks) + sum(t["risk"] == "high" for t in tasks) + reviews + bool(final),
+            "est_minutes": 10 + sum(MINUTES.get(t["effort"], MINUTES["medium"]) for t in tasks)}
 
-def estimate(n_tasks: int, n_waves: int) -> dict:
-    return {"est_agents": n_tasks + n_waves + (2 if n_tasks else 1), "est_minutes": 5 * n_waves + 5}
-
-def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
+def lint_text(text: str, spec_text: str = "") -> dict:
     head, tasks, unclosed = parse(text)
     flags = []
     flag = lambda kind, task, detail: flags.append({"kind": kind, "task": task, "detail": detail})  # noqa: E731
@@ -195,21 +177,18 @@ def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
             flag("bad-risk", tid, "Risk must be normal or high")
         if t["proof"] is not None and not exempt_reason(t["proof"]):
             flag("bad-proof", tid, "Proof takes 'exempt: <reason>'; leave the line out to have the test checked")
-        if t["effort"] not in EFFORTS:
+        if t["effort"] not in MINUTES:
             flag("bad-effort", tid, f"Effort {t['effort']}; use low, medium or high")
     for key in criteria:
         if key not in covered:
             flag("uncovered", None, f"{key} has no covering task")
-    waves = make_waves(tasks, width=width)
-    costs = estimate(len(tasks), len(tasks))
-    costs["est_agents"] += sum(t["risk"] == "high" for t in tasks)
     return {"ok": not flags, "goal": head.get("Goal", ""), "suite": head.get("Suite", ""), "spec": head.get("Spec", ""),
-            "criteria": criteria, "tasks": tasks, "waves": waves, "flags": flags, **costs}
+            "criteria": criteria, "tasks": tasks, "flags": flags, **estimate(tasks, final=bool(tasks))}
 
 def fingerprint(text, spec_text):
     return hashlib.sha256(json.dumps([text, spec_text], ensure_ascii=False).encode("utf-8")).hexdigest()
 
-def lint_file(plan: Path, width: int, repo: Path | None = None):
+def lint_file(plan: Path, repo: Path | None = None):
     text = read_text(plan)
     spec = parse(text)[0].get("Spec")
     spec_path, spec_text = None, ""
@@ -221,7 +200,7 @@ def lint_file(plan: Path, width: int, repo: Path | None = None):
         spec_path = (sibling if sibling.is_file() else repo / spec).resolve()
         if spec_path.is_file():
             spec_text = read_text(spec_path)
-    result = lint_text(text, width, spec_text)
+    result = lint_text(text, spec_text)
     for task in result["tasks"]:
         for name in task["files"]:
             path = repo / name

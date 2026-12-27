@@ -29,7 +29,7 @@ Each task starts with `## T<n>: <title>`, which becomes the commit message. Fiel
 
 Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; at most 12 tasks.
 
-Waves identify dependencies. One task writes at once. Declare shared state in Needs.
+Tasks are built in plan order, one by one. Declare shared state in Needs.
 
 ## Example
 

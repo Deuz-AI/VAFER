@@ -80,7 +80,7 @@ class PlanSkillTest(unittest.TestCase):
         self.assertIn('python "<this skill\'s folder>/../build/scripts/vafer_build.py" lint "<run>/plan.md"', body)
         for part in ("<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/plan.md", "`flags`", "`est_agents`",
                      "`est_minutes`", "spec.md", "`Spec:`", "four or more tasks", "at most three questions",
-                     "12 tasks and 6 per wave"):
+                     "12 tasks"):
             self.assertIn(part, body)
         for field in ("Files:", "Needs:", "Produces", "Consumes", "Covers:", "Run:", "Proof: exempt: <reason>", "Do:", "Effort: high"):
             self.assertIn(f"`{field}", body)
@@ -99,7 +99,7 @@ class PlanSkillTest(unittest.TestCase):
         self.assertTrue(all(handoff < s for s in starts), starts)
         self.assertLess(body.index("## Check"), body.index("## Hand off"))
         self.assertIn("Only after a yes", body)
-        self.assertIn("6 görev · 6 adım · 14 ajan · ~35 dk", body)
+        self.assertIn("6 görev · 8 ajan · ~28 dk", body)
 
     def test_example_plans_lint_clean(self):
         plans = 0
@@ -115,7 +115,7 @@ class PlanSkillTest(unittest.TestCase):
                     self.assertEqual(result["criteria"], ["AC1", "AC2", "AC3"])
                     self.assertEqual([t["covers"] for t in result["tasks"]], [["AC1"], ["AC2"], ["AC3"]])
                     self.assertEqual(len(result["tasks"][2]["consumes"]), 2)
-                    self.assertGreater(len(result["waves"][0]), 1)  # the example shows a parallel wave
+                    self.assertEqual((result["est_agents"], result["est_minutes"]), (5, 26))
         self.assertGreaterEqual(plans, 1)
 
 
