@@ -62,9 +62,10 @@ def output_names(scope=None, tasks=()):
     else:
         names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
                   "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
-                  "logs/suite.log"]
+                  "removed.json", "removed.json.tmp", "logs/suite.log"]
         for task in tasks:
-            names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log")]
+            names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log",
+                                                            "-removed.log")]
     return names
 
 
@@ -81,9 +82,14 @@ def prepare_output(run, scope=None, tasks=()):
     """Scope exclusions to named records produced by this run, never '*' or an entire tree."""
     run.mkdir(parents=True, exist_ok=True)
     ignore = run / ".gitignore"
-    if ignore.exists():
-        return
     names = output_names(scope, tasks)
+    if ignore.exists():
+        lines = ignore.read_text(encoding="utf-8").splitlines()
+        new = ["/" + name for name in names if "/" + name not in lines]
+        if new and "/run.json" in lines:  # written by an older version, never a file of the user's
+            with ignore.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.writelines(line + "\n" for line in lines + new)
+        return
     with ignore.open("x", encoding="utf-8", newline="\n") as fh:
         fh.writelines("/" + name + "\n" for name in names)
 

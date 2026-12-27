@@ -10,10 +10,11 @@ MAX_TASKS, WIDTH = 12, 6
 EFFORTS = ("low", "medium", "high")
 TASK_HEAD = re.compile(r"^##\s+(T\d+)\s*:\s*(.*?)\s*$")
 HEAD_FIELD = re.compile(r"^\s*\**(Goal|Suite|Spec)\**\s*:\**\s*(.*?)\s*$", re.I)
-TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
+TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Proof|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
 CRITERION = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+|\d+\.\s+)?(?:\[[ xX]\]\s+)?[*`]*(AC\d+)\b[*`]*\s*[:.\-–—]?[*`]*\s*(.*)$", re.I)
 PLACEHOLDER = re.compile(r"\b(?:TBD|TODO)\b|(?i:as appropriate)")
 BAD_PATH = re.compile(r"^(?:[A-Za-z]:|[/\\~])|[*?\[]|/$")
+EXEMPT = re.compile(r"exempt\s*:\s*(.*\w.*)", re.I)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 def read_text(path) -> str:
@@ -25,6 +26,11 @@ def items(value: str, sep=r"[,;]") -> list:
 
 def norm_path(path: str) -> str:
     return re.sub(r"(^|/)(?:\./)+", r"\1", re.sub("/+", "/", path.replace("\\", "/")))
+
+def exempt_reason(value) -> str:
+    """The reason in a Proof line, or "" when the line is absent or says anything else."""
+    found = EXEMPT.fullmatch((value or "").strip().strip("`").strip())
+    return found[1].strip() if found else ""
 
 def signatures(value: str) -> list:
     """Commas in arguments, generics and quoted defaults belong to the signature."""
@@ -102,7 +108,7 @@ def parse(text: str):
                       "needs": items(f.get("Needs"), r"[,;\s]+"), "consumes": signatures(f.get("Consumes", "")),
                       "covers": [x.upper() for x in items(f.get("Covers"), r"[,;\s]+")],
                       "produces": signatures(f.get("Produces", "")), "run": (f.get("Run") or "").strip().strip("`").strip(),
-                      "risk": (f.get("Risk") or "normal").strip().lower(),
+                      "proof": f.get("Proof"), "risk": (f.get("Risk") or "normal").strip().lower(),
                       "effort": (f.get("Effort") or "medium").strip().lower(),
                       "do": "\n".join(r["do"] or []).strip()})
     return head, tasks, ([cur and cur["id"]] if fence else [])  # the task holding a fence that never closed
@@ -172,13 +178,15 @@ def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
         for c in t["consumes"]:
             if c not in produced:
                 flag("unproduced", tid, f"Consumes {c}, which no task in its Needs chain Produces")
-        if PLACEHOLDER.search(" ".join([t["title"], t["run"], t["do"], *t["files"]])):
+        if PLACEHOLDER.search(" ".join([t["title"], t["run"], t["do"], t["proof"] or "", *t["files"]])):
             flag("placeholder", tid, "TBD, TODO or 'as appropriate' left in the task")
         for p in t["files"]:
             if BAD_PATH.search(p) or ".." in p.split("/"):
                 flag("bad-path", tid, f"{p}: use a file path relative to the repo, no wildcards")
         if t["risk"] not in ("normal", "high"):
             flag("bad-risk", tid, "Risk must be normal or high")
+        if t["proof"] is not None and not exempt_reason(t["proof"]):
+            flag("bad-proof", tid, "Proof takes 'exempt: <reason>'; leave the line out to have the test checked")
         if t["effort"] not in EFFORTS:
             flag("bad-effort", tid, f"Effort {t['effort']}; use low, medium or high")
     for key in criteria:

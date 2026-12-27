@@ -5,15 +5,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
 import json
+import re
 import subprocess
 
+MARKER = "removed.json"  # there while a rerun without the change has project files swapped out
 
-def record(run, state, action, result, task=None, actor=None, created=False):
+
+def record(run, state, action, result, task=None, actor=None, created=False,
+           reason="approved plan in current checkout"):
     """Use a fixed schema. No environment, command strings, test output or file contents."""
     event = dict(time=datetime.now(timezone.utc).isoformat(), action=action, task=task, result=result,
                  actor=actor or "vafer:build", repo=state["repo"], path=str(run.resolve()),
                  base=state["base"], branch=state["branch"], workspace="in-place", created=created,
-                 reason="approved plan in current checkout", version=state.get("version", "unknown"))
+                 reason=reason, version=state.get("version", "unknown"))
     with (run / "events.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(event, ensure_ascii=False) + "\n")
 
@@ -42,6 +46,47 @@ def pending_reviews(run, state, history, done):
     return pending
 
 
+def git_run(repo, *args, data=None):
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, input=data)
+
+
+def changed(repo, allowed=()) -> list:
+    """Repo-relative paths that differ from HEAD or are untracked, minus ignored files and untracked bytecode."""
+    check = git_run(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    if check.returncode:
+        raise ValueError("git status failed, working tree state unknown")
+    raw = check.stdout.decode("utf-8", "replace")
+    parts, out = iter(raw.split("\0")), []
+    for entry in filter(None, parts):
+        if entry[:2] == "??" and entry[3:] in allowed:
+            continue
+        out += [entry[3:]] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
+        if entry[0] in "RC":  # a rename or copy is followed by its source path
+            out.append(next(parts, ""))
+    return out
+
+
+def project_file(root, name):
+    """The path of a declared file. A link, a folder or a way out of the project is refused."""
+    path = root / name
+    if not path.resolve().is_relative_to(root) or path.is_symlink() or path.is_dir():
+        raise ValueError("expected a project file: " + name)
+    return path
+
+
+def interrupted(run):
+    """What a killed rerun left behind, for commands that only report."""
+    path = (run / MARKER).resolve()
+    if not path.exists():
+        return None
+    try:
+        marker = json.loads(path.read_text(encoding="utf-8-sig"))
+        found = {"task": marker["task"], "files": list(marker["work"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        found = {"task": None, "files": []}
+    return {"marker": str(path), **found, "next": "run start, gate or package to put the task's files back"}
+
+
 def payload(repo, files, dirty, head):
     """Only one writer in this checkout. Reject other inputs and changes made during testing."""
     if stray := sorted(set(dirty) - set(files)):
@@ -49,9 +94,7 @@ def payload(repo, files, dirty, head):
     root = Path(repo).resolve()
     snapshot = {}
     for name in files:
-        path = root / name
-        if not path.resolve().is_relative_to(root) or path.is_symlink() or path.is_dir():
-            raise ValueError("expected a project file: " + name)
+        path = project_file(root, name)
         if not path.exists():
             snapshot[name] = None
             continue
@@ -96,4 +139,5 @@ def inspect_run(run):
                    ignored=[x[3:] for x in status if x.startswith("!!")],
                    worktrees=[x[9:] for x in git("worktree", "list", "--porcelain", "-z").split("\0")
                               if x.startswith("worktree ")], events=events, unreadable=malformed,
-                   origin="recorded" if events else "unknown", disposition="keep")
+                   origin="recorded" if events else "unknown", disposition="keep",
+                   interrupted=interrupted(run))

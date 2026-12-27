@@ -1,10 +1,13 @@
 """Clean-room Codex install and paired product measurements. No hosted calls."""
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -13,6 +16,20 @@ import compare_runs as runs
 
 
 class Distribution(unittest.TestCase):
+    def setUp(self):
+        """The package ships tracked files. List new skill files in a copy of the index, so they are tried before the
+        commit that adds them; the repository's own index stays as it is."""
+        git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout  # noqa: E731
+        index = ROOT / git("rev-parse", "--git-path", "index").strip()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        copy = Path(folder.name) / "index"
+        shutil.copyfile(index, copy)
+        changed = mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(copy)})
+        changed.start()
+        self.addCleanup(changed.stop)
+        git("add", "--intent-to-add", "--", "skills")
+
     def test_install_and_use_only_bundled_scripts(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)

@@ -11,12 +11,15 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
       from <run>/ledger.jsonl: tasks, waves and the estimates cover only the tasks still to build.
   gate <run> --tasks T1 [--blocked T1] [--timeout 600] -> {ok, results, passed, failed, stray}.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
-      files as "<id>: <title>". results: [{task, status, commit, cmd, exit, seconds, log, reason?, tail?}], tail
+      files as "<id>: <title>". Before the commit it runs the test again with the work files put back to HEAD
+      (logs/<id>-removed.log): a pass there is a fail here. proof: {result: proven|weak|exempt|vacuous, reason, exit,
+      seconds}. results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?}], tail
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
       uncommitted}}. Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
       range or a HEAD that does not descend from base. A failed suite still exits 0; status reports it.
-  doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory.
+  doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory. Like status they report files an
+      interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
       declined, result, reasons, criteria}; exit 1 on FAIL or INCOMPLETE. Writes verify.json. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
@@ -31,8 +34,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
-from vafer_delivery import inspect_run, payload, pending_reviews, record
+from vafer_delivery import changed, git_run, inspect_run, interrupted, payload, pending_reviews, record
 from vafer_plan import WIDTH, estimate, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
+from vafer_proof import check, restore
 from vafer_workspace import check_fresh_build, output_dir, pending_inputs, prepare_output
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 
@@ -48,9 +52,6 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Refuse(f"{self.prog}: {message}")
 
-def git_run(repo, *args):
-    return subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True)
-
 def git(repo, *args) -> str:
     p = git_run(repo, *args)
     if p.returncode:
@@ -59,21 +60,6 @@ def git(repo, *args) -> str:
 
 def is_ancestor(repo, commit, head="HEAD") -> bool:
     return bool(commit) and git_run(repo, "merge-base", "--is-ancestor", commit, head).returncode == 0
-
-def changed(repo, allowed=()) -> list:
-    """Repo-relative paths that differ from HEAD or are untracked, minus ignored files and untracked bytecode."""
-    check = git_run(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-    if check.returncode:
-        raise Refuse("git status failed, working tree state unknown")
-    raw = check.stdout.decode("utf-8", "replace")
-    parts, out = iter(raw.split("\0")), []
-    for entry in filter(None, parts):
-        if entry[:2] == "??" and entry[3:] in allowed:
-            continue
-        out += [entry[3:]] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
-        if entry[0] in "RC":  # a rename or copy is followed by its source path
-            out.append(next(parts, ""))
-    return out
 
 def branch_of(repo) -> str:
     p = git_run(repo, "symbolic-ref", "--short", "-q", "HEAD")
@@ -98,6 +84,8 @@ def load(run: Path, *, reporting=False) -> dict:
     if not {"plan", "repo", "branch", "base", "tasks", "suite"} <= state.keys() or not isinstance(state["tasks"], list):
         raise Refuse("invalid run.json, cannot verify the run")
     output_dir(state["repo"], run)
+    if not reporting:
+        restore(state["repo"], run)
     if branch_of(state["repo"]) != state["branch"]:
         raise Refuse(f"HEAD is not on {state['branch']}; switch back to it first")
     if not reporting and not current_inputs(state):
@@ -123,11 +111,12 @@ def cmd_lint(plan: Path, width: int, repo=None):
     return (0 if result["ok"] else 1), result
 
 def cmd_start(run: Path, plan: Path, repo: Path, width: int):
+    repo = repo.resolve()
+    run = output_dir(repo, run)
+    restore(repo, run)
     code, result = cmd_lint(plan, width, repo)
     if code:
         return code, result
-    repo = repo.resolve()
-    run = output_dir(repo, run)
     top = git(repo, "rev-parse", "--show-toplevel")
     if not os.path.samefile(top, repo):
         raise Refuse(f"repo must be the top of a git working tree: {top}")
@@ -226,6 +215,11 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
             if not history.get(dep) or not passed(state, tasks[dep], history[dep][-1]):
                 raise Refuse(f"{tid} needs a passing commit for {dep}")
     results = []
+
+    def snapshot():
+        if not current_inputs(state) or branch_of(repo) != state["branch"]:
+            raise Refuse("inputs or branch changed during gate")
+        return payload(repo, tasks[tid]["files"], changed(repo), git(repo, "rev-parse", "HEAD"))
     for tid in ids:
         t, log = tasks[tid], run / "logs" / f"{tid}.log"
         if tid in blocked:
@@ -233,24 +227,26 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
             log.write_text("Implementer blocked. No test or commit attempted.\n", encoding="utf-8")
             code, seconds = None, 0
         else:
-            before = payload(repo, t["files"], changed(repo), git(repo, "rev-parse", "HEAD"))
+            before = snapshot()
             code, seconds = run_cmd(t["run"], repo, log, timeout)
         status, commit, reason = "fail", None, ("timeout" if code is None else f"exit {code}")
-        outcome = test_result(log, code)
+        outcome, proof = test_result(log, code), None
         if tid in blocked:
             reason = "implementer blocked"
         elif outcome == "INCOMPLETE":
             reason = "no tests discovered"
         elif outcome == "PASS":
-            if not current_inputs(state) or branch_of(repo) != state["branch"]:
-                raise Refuse("inputs or branch changed during gate")
-            now = set(changed(repo))
-            if before != payload(repo, t["files"], now, git(repo, "rev-parse", "HEAD")):
+            if before != snapshot():
                 raise Refuse("task files or HEAD changed during test")
+            now = set(changed(repo))
             mine = [f for f in t["files"] if f in now]
+            proof = check(repo, run, t, seconds, timeout) if mine else None
+            if before != snapshot():
+                raise Refuse("task files or HEAD changed during the run without the change")
+            vacuous = proof and proof["result"] == "vacuous"
             steps = [("add", "--", *mine), ("commit", "-q", "--only", "-m", f"{tid}: {t['title']}", "--", *mine)]
             outs = []
-            for step in steps if mine else []:
+            for step in steps if mine and not vacuous else []:
                 if step[0] == "commit":
                     tested_tree = git(repo, "write-tree")
                 outs.append(git_run(repo, *step))
@@ -260,6 +256,8 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
                 fh.write(b"".join(p.stdout + p.stderr for p in outs))
             if not mine:
                 reason = "the Run line passed but no declared file changed"
+            elif vacuous:
+                reason = proof["reason"]
             elif all(p.returncode == 0 for p in outs):
                 if git(repo, "rev-parse", "HEAD^{tree}") != tested_tree:
                     reason = "commit hook changed tested files; inspect HEAD before retry"
@@ -269,7 +267,7 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
                 reason = "git add or commit failed; see the log"
         entry = {"task": tid, "status": status, "result": outcome if status == "pass" or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": t["run"], "exit": code, "seconds": seconds,
                  "fingerprint": state["fingerprint"],
-                 **({"reason": reason} if reason else {})}
+                 **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {})}
         with open(run / "ledger.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         record(run, state, "gate", entry["result"], tid)
@@ -364,6 +362,10 @@ def cmd_status(run: Path):
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
     verdict["pending_reviews"] = pending
+    if cut := interrupted(run):
+        verdict["reasons"].append(f"a gate was interrupted, {cut['marker']} names files to put back: {cut['next']}")
+        if verdict["result"] == "PASS":
+            verdict["result"] = "INCOMPLETE"
     suite_state = verdict["suite"]
     k = len(suite["uncommitted"]) if isinstance(suite.get("uncommitted"), list) else 0
     rest = ", ".join(f"{len(v)} {k}" for k, v in groups.items() if k != "done" and v)
@@ -376,7 +378,7 @@ def cmd_status(run: Path):
     line += f", {len(ac['met'])}/{ac['total']} criteria, {verdict['result']}"
     return save_report(run, {**verdict, "line": line, **groups, "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
-        "declined": declined})
+        "declined": declined, "interrupted": cut})
 
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):

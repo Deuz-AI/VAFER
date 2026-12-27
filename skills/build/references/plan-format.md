@@ -12,7 +12,7 @@ Before the first task:
 
 ## Task block
 
-Each task starts with `## T<n>: <title>`. The title becomes the commit message `T<n>: <title>`. Field lines follow, with `Do:` last:
+Each task starts with `## T<n>: <title>`, which becomes the commit message. Field lines follow, with `Do:` last:
 
 - `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No wildcards, folders, absolute paths or `..`. Other edits stop the gate.
 - `Needs:` earlier task ids this task builds on, or `none`.
@@ -20,15 +20,16 @@ Each task starts with `## T<n>: <title>`. The title becomes the commit message `
 - `Produces:` names later tasks may consume. Separate signatures at top level with commas or semicolons.
 - `Covers:` criterion IDs, e.g. `AC1, AC2`. Each spec ID needs at least one task. Omit for unnumbered specs.
 - `Run:` one test command for this task. Use a targeted test from the repo root, portable between cmd.exe and sh.
+- `Proof:` only `exempt: <reason>`, for a refactor or docs edit. Otherwise the gate reruns `Run:` without the change and refuses a pass. The reviewer sees the reason.
 - `Risk:` `normal` (default) or `high` for an independent task review.
 - `Effort:` `low`, `medium` (default) or `high`, the implementer's reasoning effort.
-- `Do:` what to build. It runs to the end of the block and may span several lines.
+- `Do:` what to build, to the end of the block; may span lines.
 
 ## Rules lint checks
 
 Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; at most 12 tasks.
 
-Waves identify dependencies. Only one task writes at once. Declare shared state dependencies in Needs.
+Waves identify dependencies. One task writes at once. Declare shared state in Needs.
 
 ## Example
 

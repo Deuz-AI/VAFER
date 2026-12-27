@@ -82,7 +82,7 @@ class PlanSkillTest(unittest.TestCase):
                      "`est_minutes`", "spec.md", "`Spec:`", "four or more tasks", "at most three questions",
                      "12 tasks and 6 per wave"):
             self.assertIn(part, body)
-        for field in ("Files:", "Needs:", "Produces", "Consumes", "Covers:", "Run:", "Do:", "Effort: high"):
+        for field in ("Files:", "Needs:", "Produces", "Consumes", "Covers:", "Run:", "Proof: exempt: <reason>", "Do:", "Effort: high"):
             self.assertIn(f"`{field}", body)
 
     def test_fresh_reader_asks_the_four_questions(self):

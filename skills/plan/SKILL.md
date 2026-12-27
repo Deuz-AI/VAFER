@@ -29,7 +29,7 @@ Each block follows `../build/references/plan-format.md`:
 - `Needs:` only tasks whose output it uses; each extra one can cost a wave.
 - `Produces` and `Consumes`: the exact signature and its file, worded alike in both tasks; parallel implementers agree through these lines alone.
 - `Covers:` IDs such as AC1, AC2. Assign each criterion to at least one task and give it a concrete assertion.
-- `Run:` the narrowest command that runs this task's test and fails without the work; keep the full suite in the header.
+- `Run:` the narrowest command that runs this task's test and fails without the work; keep the full suite in the header. For a refactor or docs edit that no test can notice, add `Proof: exempt: <reason>`; the reviewer sees the reason.
 - `Do:` the test first, its assertions holding the spec's exact values; then the signature, a line on the approach where a real choice is left, and a body only for an algorithm or copy the test does not fix.
 - `Effort: high` for complex work. Independently mark critical changes (data loss, auth, payments or shared state) `Risk: high` to require vafer:review.
 

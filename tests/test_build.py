@@ -49,9 +49,10 @@ def tearDownModule():
 
 
 def block(tid, title="Step", files=None, needs="none", consumes=None, produces=None, run=OK, effort=None,
-          do="Write it."):
+          do="Write it.", proof="exempt: fixture command"):
     fields = [("Files", files if files is not None else f"src/{tid.lower()}.py"), ("Needs", needs),
-              ("Consumes", consumes), ("Produces", produces), ("Run", run), ("Effort", effort), ("Do", do)]
+              ("Consumes", consumes), ("Produces", produces), ("Run", run), ("Proof", proof),
+              ("Effort", effort), ("Do", do)]
     return "\n".join([f"## {tid}: {title}"] + [f"{k}: {v}" for k, v in fields if v is not None])
 
 
@@ -141,6 +142,7 @@ class LintTest(unittest.TestCase):
             "placeholder": plan(block("T1", do="TBD")),
             "bad-path": plan(block("T1", files="C:/elsewhere/a.py")),
             "bad-effort": plan(block("T1", effort="max")),
+            "bad-proof": plan(block("T1", proof="skip")),
             "missing-header": plan(block("T1"), header="Goal: x"),
         }
         for kind, text in cases.items():
@@ -476,16 +478,20 @@ class HygieneTest(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, {"vafer_delivery", "vafer_plan", "vafer_verify", "vafer_workspace"})
-        for module in (SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
+        self.assertEqual(names - STDLIB, {"vafer_delivery", "vafer_plan", "vafer_proof", "vafer_verify", "vafer_workspace"})
+        proof = SCRIPT.with_name("vafer_proof.py")
+        for module in (SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), proof, *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
             tree = ast.parse(module.read_text(encoding="utf-8"))
+            own = {"vafer_delivery", "vafer_plan", "vafer_verify"} if module == proof else set()
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
-                    self.assertIn(node.module.split(".")[0], STDLIB | {"vafer_workspace"})
+                    self.assertIn(node.module.split(".")[0], STDLIB | {"vafer_workspace"} | own)
                 if isinstance(node, ast.Import):
                     self.assertTrue(all(a.name.split(".")[0] in STDLIB for a in node.names))
         for word in ('"--no-verify"', '"push"', '"--force"', '"-f"'):  # git arguments the script never passes
-            self.assertNotIn(word, text)
+            self.assertNotIn(word, text + proof.read_text(encoding="utf-8"))
+        for word in ('"checkout"', '"stash"', '"reset"'):  # they would touch the index
+            self.assertNotIn(word, proof.read_text(encoding="utf-8"))
 
     def test_plan_format_is_short_and_plain(self):
         text = (SKILL_DIR / "references" / "plan-format.md").read_text(encoding="utf-8")

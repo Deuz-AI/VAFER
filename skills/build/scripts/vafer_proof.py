@@ -1,0 +1,238 @@
+"""Show that a task's test notices its change: run it once more with the task's work files put back to HEAD.
+
+check() returns the ledger's proof entry. While files are swapped, <run>/removed.json names their stored versions;
+rerun() puts them back at the end and restore() after a crash, both through put_back(). The index is never written.
+"""
+from __future__ import annotations
+
+from hashlib import sha256
+from pathlib import Path
+import json
+import os
+import re
+import stat
+import time
+
+from vafer_delivery import MARKER, changed, git_run, project_file, record
+from vafer_plan import exempt_reason, read_text
+from vafer_verify import read_record, run_cmd, test_result
+from vafer_workspace import prepare_output
+
+TEST_FOLDERS = {"test", "tests", "__tests__", "testdata"}
+TEST_NAME = re.compile(r"test_.*\..*|.*_test\..*|.*\.test\..*|.*\.spec\..*|.*_spec\..*|conftest\.py|.*Tests?\.[^.]+")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# What test runners print for an assertion that failed; a source line in a traceback that only names the class is not one.
+ASSERTION = re.compile(r"""^FAIL:\ .* | ^\s*---\ FAIL:\ .* | ^E\s+assert\b.*
+    | ^.*(?<!except\ )\bAssertion(?:Failed)?Error(?=\s*(?:[:\[]|$|at\b)).* | ^.*\bERR_ASSERTION\b.*
+    | ^.*\bpanicked\ at\b.* | ^.*expect\(received\).* | ^.*\bFailed\ asserting\b.*
+    | ^.*\bAssert\.\w+\(\)\ Failure\b.*""", re.M | re.X)
+MISSING = re.compile(r"^.*(?:No module named|cannot import name|Cannot find module|unresolved import).*$", re.M)
+ERROR = re.compile(r"^[^\S\n]*(?:E\s+)?[\w.]*(?:Error|Exception|error(?:\[\w+\])?)(?::.*)?$", re.M)
+VACUOUS = "the test passes without the change, so it proves nothing: assert the new behaviour"
+
+
+def is_test(path) -> bool:
+    *folders, name = path.split("/")
+    return bool(TEST_FOLDERS.intersection(f.casefold() for f in folders) or TEST_NAME.fullmatch(name))
+
+
+def git(repo, *args, data=None) -> bytes:
+    p = git_run(repo, *args, data=data)
+    if p.returncode:
+        raise ValueError(f"git {args[0]} failed: {p.stderr.decode('utf-8', 'replace').strip()}")
+    return p.stdout
+
+
+def contents(repo, wanted) -> list:
+    """The bytes of each object, in order, from one git process."""
+    if not wanted:
+        return []
+    out, data = [], git(repo, "cat-file", "--batch", data="".join(x + "\n" for x in wanted).encode("utf-8"))
+    for name in wanted:
+        head, _, data = data.partition(b"\n")
+        if not re.fullmatch(rb"[0-9a-f]+ blob \d+", head):
+            raise ValueError(f"git has no stored version for {name}")
+        size = int(head.split()[2])
+        out.append(data[:size])
+        data = data[size + 1:]
+    return out
+
+
+def digest(version):
+    return version and sha256(version[0]).hexdigest()
+
+
+def patient(step):
+    """Windows refuses to touch a file while a dying test process or a scanner still holds it."""
+    for wait in (0.1, 0.2, 0.4, 0.8, 1.5, None):
+        try:
+            return step()
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
+def on_disk(path):
+    """(bytes, permission bits), or None when there is no file."""
+    try:
+        return path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def put(root, path, version):
+    """Give one file these bytes and permission bits, or remove it. Its modification time is new on purpose."""
+    if path.exists() and not os.access(path, os.W_OK):
+        path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
+    if version is None:
+        path.unlink(missing_ok=True)
+        for folder in path.parents:  # git keeps no empty folder, and Python would import one as a package
+            if folder == root:
+                break
+            try:
+                folder.rmdir()
+            except OSError:
+                break
+        return
+    data, mode = version
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    if stat.S_IMODE(path.stat().st_mode) != mode:
+        path.chmod(mode)
+
+
+def head_versions(repo, names):
+    """Each file as a checkout of HEAD would write it, filters and line endings included; None when HEAD lacks it."""
+    root, found = Path(repo).resolve(), dict.fromkeys(names)
+    for entry in filter(None, git(repo, "ls-tree", "-z", "HEAD", "--", *names).split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        kind, name = meta.split()[0], name.decode("utf-8", "replace")
+        if kind not in (b"100644", b"100755"):
+            raise LookupError(f"{name} is a link in HEAD, so its old version was not tried")
+        now = on_disk(root / name)
+        mode = now[1] if now else 0o644
+        if os.name != "nt":
+            mode = mode | 0o111 if kind == b"100755" else mode & ~0o111
+        found[name] = git(repo, "cat-file", "--filters", f"HEAD:{name}"), mode  # --batch reports unfiltered sizes
+    return found
+
+
+def put_back(repo, run, marker):
+    """The one way back, for a normal end and for recovery. The marker goes only when every file is in place."""
+    root, done, problems = Path(repo).resolve(), [], []
+    files = {name: entry["new"] for name, entry in marker["files"].items()}
+    stored = iter(contents(repo, [new["blob"] for new in files.values() if new]))
+    for name, new in files.items():
+        version = new and (next(stored), new["mode"])
+        try:
+            path = project_file(root, name)
+            if on_disk(path) != version:
+                patient(lambda: put(root, path, version))
+                done.append(name)
+        except (OSError, ValueError) as exc:
+            problems.append(f"{name}: {exc}")
+    if problems:
+        raise ValueError(f"cannot put the task's files back, {run / MARKER} still names them: " + "; ".join(problems))
+    patient((run / MARKER).unlink)
+    return done
+
+
+def rerun(repo, run, task, versions, log, limit):
+    """Run the task's command with these versions in place, then restore every declared file exactly."""
+    root = Path(repo).resolve()
+    prepare_output(run, tasks=[task])  # a run started by an older version does not ignore the new records yet
+    now = {name: on_disk(project_file(root, name)) for name in dict.fromkeys(task["files"])}
+    present = [name for name, version in now.items() if version]
+    names = "".join(name + "\n" for name in present).encode("utf-8")
+    blobs = git(repo, "-c", "core.fsync=loose-object", "hash-object", "-w", "--no-filters", "--stdin-paths",
+                data=names).decode().split()
+    new = {name: {"blob": blob, "mode": now[name][1], "sha256": digest(now[name])} for name, blob in zip(present, blobs, strict=True)}
+    marker = {"task": task["id"], "branch": git(repo, "symbolic-ref", "--short", "HEAD").decode("utf-8").strip(),
+              "work": sorted(versions),
+              "files": {name: {"new": new.get(name), "old": digest(versions.get(name, now[name]))} for name in now}}
+    draft = run / (MARKER + ".tmp")
+    with draft.open("w", encoding="utf-8") as fh:
+        json.dump(marker, fh, ensure_ascii=False, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())
+    patient(lambda: os.replace(draft, run / MARKER))
+    try:
+        for name, version in versions.items():
+            patient(lambda: put(root, root / name, version))
+        return run_cmd(task["run"], repo, log, limit)
+    finally:
+        put_back(repo, run, marker)
+
+
+def restore(repo, run) -> list:
+    """Finish what a killed rerun left behind. Returns the files it wrote, none when there was nothing to do."""
+    path = run / MARKER
+    if not path.exists():
+        return []
+    marker = read_record(path)
+    files = marker.get("files")
+    if not (isinstance(files, dict) and files and isinstance(marker.get("branch"), str)
+            and all(isinstance(e, dict) and "old" in e and (e.get("new") is None or isinstance(e["new"], dict)
+                    and re.fullmatch("[0-9a-f]{40,64}", str(e["new"].get("blob")))
+                    and type(e["new"].get("mode")) is int) for e in files.values())):
+        raise ValueError(f"{path} is damaged: put the task's files back by hand, then delete it")
+    here = git_run(repo, "symbolic-ref", "--short", "-q", "HEAD").stdout.decode("utf-8").strip()
+    if here != marker["branch"]:
+        raise ValueError(f"{path} names files to put back on {marker['branch']}; switch back to it first")
+    root, kept = Path(repo).resolve(), []
+    for name, entry in files.items():
+        version = on_disk(project_file(root, name))
+        if version and digest(version) not in (entry["old"], (entry["new"] or {}).get("sha256")):  # edited after the crash
+            blob = git(repo, "hash-object", "-w", "--no-filters", "--stdin", data=version[0]).decode().strip()
+            kept.append(f"{name} as git blob {blob}")
+    done = put_back(repo, run, marker)
+    state = read_record(run / "run.json")
+    if {"repo", "base", "branch"} <= state.keys():
+        record(run, state, "restore", "ready", marker.get("task"),
+               reason="put back after an interrupted gate: " + (", ".join(done) or "nothing left to do")
+                      + ("; replaced later edits, kept " + ", ".join(kept) if kept else ""))
+    return done
+
+
+def one_line(text):
+    text = " ".join(re.sub(r"^\s*E\s+", "", text).split())
+    return text if len(text) <= 200 else text[:199] + "…"
+
+
+def verdict(log, code, seconds) -> dict:
+    """Read the run without the change: only a failed assertion proves that the test looks at the new behaviour."""
+    say = lambda result, reason: {"result": result, "reason": reason, "exit": code, "seconds": seconds}  # noqa: E731
+    if code is None:
+        return say("weak", f"the test did not finish within {seconds:g} seconds without the change")
+    outcome = test_result(log, code)
+    if outcome == "PASS":
+        return say("vacuous", VACUOUS)
+    if outcome == "INCOMPLETE":
+        return say("weak", "no tests ran without the change")
+    output = ANSI.sub("", read_text(log).replace("\r\n", "\n").partition("\n")[2])  # the first line is the command
+    if found := ASSERTION.findall(output):  # unittest prints the test's name first, then what differed
+        return say("proven", one_line(min(found, key=lambda line: line.startswith("FAIL: "))))
+    errors = MISSING.findall(output) or ERROR.findall(output) or [x for x in output.splitlines() if x.strip()]
+    return say("weak", "the test fails without the change, but on no assertion: "
+               + (one_line(errors[-1]) if errors else f"exit {code}"))
+
+
+def check(repo, run, task, seconds, timeout) -> dict:
+    """The proof entry for a task whose test just passed in the given number of seconds."""
+    log = run / "logs" / f"{task['id']}-removed.log"
+    log.unlink(missing_ok=True)  # an earlier attempt's log says nothing about this one
+    if reason := exempt_reason(task.get("proof")):
+        return {"result": "exempt", "reason": reason}
+    dirty = set(changed(repo))
+    work = [name for name in dict.fromkeys(task["files"]) if name in dirty and not is_test(name)]
+    if not work:
+        return {"result": "exempt", "reason": "only tests changed"}
+    try:
+        versions = head_versions(repo, work)
+    except LookupError as exc:
+        return {"result": "weak", "reason": exc.args[0], "exit": None, "seconds": 0}
+    code, spent = rerun(repo, run, task, versions, log, min(timeout, max(60, 3 * seconds + 30)))
+    if stray := sorted(set(changed(repo)) - set(task["files"])):
+        raise ValueError("the test left files behind when it ran without the change: " + ", ".join(stray[:10]))
+    return verdict(log, code, spent)
