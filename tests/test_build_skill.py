@@ -199,7 +199,7 @@ class TwoWaysTest(unittest.TestCase):
         self.assertIn("one reviewer, plus one for each high-risk task", text)
 
     def test_the_readme_and_the_routing_note_name_the_same_cost(self):
-        self.assertIn("| vafer:build | 0-1 agent up to 3 tasks, then 1/task + 2 |", read(ROOT / "hooks/routing.md"))
+        self.assertIn("| vafer:build | 0-1 agent up to 3 tasks, else 1/task + 2; high-risk +1 |", read(ROOT / "hooks/routing.md"))
         rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in read(README).splitlines() if line.startswith("|")]
         at = next(i for i, row in enumerate(rows) if row[0] == "vafer:build" and len(row) == 5)
         self.assertEqual([row[1] for row in rows[at:at + 2]], ["up to 3 tasks", "4 to 12 tasks"])

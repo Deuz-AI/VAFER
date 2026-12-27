@@ -16,7 +16,7 @@ One workflow run gives every cell (one arm's brief on a copy of the fixture) its
 
 1. Without the `Workflow` tool, say so in one line and stop.
 2. Write a spec after `examples/judge-ties/spec.json` (script metrics) or `examples/editor-readability/spec.json` (a judge metric and a facts guard): `fixture`, `task` (with `{RUN}`), 2 to 4 `arms` with `brief`, `effort`, `model` (no `brief` makes the control), `reps` 3 to 8, `outputs`, `metrics` (kinds `words`, `count`, `repeats`, `json`, `exists`, `minutes`, `cmd`, `judge`; role `target` or `guard`), `compare: [old, new]`. The script's docstring lists every field. In briefs and the task, prep replaces `{RUN}` (the cell folder), `{PYTHON}` (the interpreter) and `{SPEC}` (the spec's folder).
-3. Prep a new folder `<project>/.vafer/bench/<YYYY-MM-DD>-<ascii-slug>/`: `python "<this skill's folder>/scripts/vafer_eval.py" prep "<spec>" "<run>"`. Fix every `errors` entry and prep again; pass on `warnings`. Show no agent `cells.json` or `judges.json`.
+3. Prep a new folder `<project>/.vafer/bench/<YYYY-MM-DD>-<ascii-slug>/`: `python "<this skill's folder>/scripts/vafer_eval.py" prep "<spec>" "<run>"`. Fix every `errors` entry and prep again; pass on `warnings`. Show no agent `cells.json` or `judges.json`. Follow the checkout rules in `../build/references/workspace.md`.
 4. Tell the user in one line: cells, judge folders, `est_agents` agents, the efforts, about `est_minutes` minutes and `est_tokens` tokens, for example `16 hücre + 16 jüri · 33 ajan · low/medium · ~3 dk · ~2 M token`. Both figures are rough. Launch at once after `/vafer:eval` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
 
 ## The judge metric

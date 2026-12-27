@@ -91,7 +91,7 @@ class SkillHygieneTests(unittest.TestCase):
         for ref in refs:
             self.assertLessEqual(len(ref.read_text(encoding="utf-8").split()), MAX_REFERENCE_WORDS, ref.name)
             self.assertIn(f"references/{ref.name}", skill_text)
-        for linked in re.findall(r"references/([\w.-]+\.md)", skill_text):
+        for linked in re.findall(r"(?<![\w/])references/([\w.-]+\.md)", skill_text):
             self.assertTrue((SKILL_DIR / "references" / linked).exists(), linked)
 
     def test_no_emphatic_or_reasoning_language(self):

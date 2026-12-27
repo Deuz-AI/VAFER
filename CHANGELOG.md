@@ -15,16 +15,18 @@ Build checks that every test really notices its change, and needs far fewer agen
 - **A rejected task gets a second chance.** When the independent review of a high-risk task rejects it, the task is open again, once, with the reviewer's evidence in its instructions. The new version needs a new review. After a second rejection the run stays INCOMPLETE.
 - **Small plans need no workflow.** Up to three tasks are built in your session, with one fresh agent for the review. The same way is used when the Workflow tool is missing.
 - **A parked task no longer stops the others.** Only tasks that need it or share a file with it are left out. Its unfinished edits are saved as a patch in the run folder and its files return to the last commit.
-- **Your commit hooks can stay.** When a hook formats the files of a task, the gate tests the formatted files once more and keeps the commit. When your project wants a certain form of commit message, the agent uses it. When a hook refuses a commit, nothing stays staged.
+- **Your commit hooks can stay.** When a hook formats the files of a task, whether it stages them or not, the gate tests the formatted files once more and keeps the commit. When your project wants a certain form of commit message, the agent uses it. When a hook refuses a commit, nothing stays staged.
 - **Test output is no obstacle.** A new report or screenshot that a test run writes, and that `.gitignore` does not name, moves into the run folder. The card names it, in case it belongs in the branch.
-- **No file goes missing.** A task that declares a file your `.gitignore` covers is stopped with the reason. It used to pass without that file in the commit.
-- **Go on after a usage limit.** `start` accepts the half-finished edits of the next task and continues with it. It also says so at once when git has no name and email to commit with.
+- **Your files stay.** No command removes a folder that was there before or replaces an earlier copy of a moved file. When a test changes a tracked file outside its task, the gate names it and moves nothing. An edit you make to a file of the task while the gate has the old version in place is kept as a git blob and named in the result.
+- **One gate at a time.** A second `gate`, `package` or `start` in the same checkout waits for the first. A second gate for the same task returns the result of the first. When a gate dies between its commit and its record, the next command adds the record.
+- **No file goes missing.** A task that declares a file your `.gitignore` covers is stopped with the reason. It used to pass without that file in the commit. Names with square brackets, such as `app/[slug]/page.tsx`, are allowed now. `*` and `?` are not.
+- **Go on after a usage limit.** `start` accepts the half-finished edits of the next task and continues with it. For a correction that was cut off it names the command that continues it. It also says so at once when git has no name and email to commit with.
 
 ### Skills
 
-- **finish** closes a branch. After a PASS it offers a merge, a pull request or keeping the branch. It also explains what a run did, which used to be `vafer:doctor`.
+- **finish** closes a branch. After a PASS it offers a merge, a pull request or keeping the branch. The merge brings the starting branch up to date first and stops before it would overwrite an ignored file. For a branch you built without VAFER it runs the full suite and then offers the same. It also explains what a run did, which used to be `vafer:doctor`.
 - **design** answers with a proposal and asks only about decisions that are hard to undo.
-- **review** also takes comments you received and checks each one in the code before anything changes.
+- **review** also takes comments you received and checks each one in the code before anything changes. Each fix is a local commit of its own.
 - The rules of `vafer:workspace` are now [one page](skills/build/references/workspace.md) that the other skills follow. There is nothing to call any more.
 - With superpowers installed too, a skill you name wins. Otherwise VAFER covers the situations in its table.
 - [`evals/`](evals/README.md) holds 39 prompts in Turkish and English that test whether the right skill opens.

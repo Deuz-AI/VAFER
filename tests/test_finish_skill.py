@@ -17,10 +17,10 @@ import test_release as release
 import test_skill_hygiene as hygiene
 
 setUpModule, tearDownModule = build.setUpModule, build.tearDownModule
+MAX_WORDS = 750  # it covers what two skills did
 ROOT, git, block, plan = build.REPOSITORY, build.git, build.block, build.plan
 FINISH, PAGE = ROOT / "skills/finish/SKILL.md", ROOT / "skills/build/references/workspace.md"
 ELEVEN = {"research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval", "review", "finish"}
-WRITERS = ("design", "plan", "build", "debug", "verify")
 RUN_BRANCH = "vafer-build/2026-12-04-greet"
 
 
@@ -93,8 +93,23 @@ class StartBranchTest(build.RepoCase):
         self.assertIsNone(self.recorded().get("from", "missing"))
 
 
+def posix():
+    """A POSIX shell. Git for Windows brings one along, also when the first bash on the path is the launcher of WSL."""
+    if found := hooks.posix_shell("bash") or hooks.posix_shell("sh"):
+        return found
+    folder = Path(subprocess.run(["git", "--exec-path"], capture_output=True, text=True, check=True).stdout.strip())
+    return next((str(up / "bin/sh.exe") for up in folder.parents if (up / "bin/sh.exe").is_file()), None)
+
+
 class MergeBlockTest(build.RepoCase):
-    """The Merge block of the skill, line by line, on a finished run."""
+    """The Merge block of the skill, line by line, on a finished run. A comment names the condition of its line."""
+    UPSTREAM, BEHIND, MOVED = "when <from> has an upstream", "when it is behind its upstream", "when <from> has commits that <branch> lacks"
+
+    def setUp(self):
+        super().setUp()
+        self.sh = posix()
+        if not self.sh:
+            self.skipTest("no POSIX shell")
 
     def finished(self, file):
         suite = ("python -c \"import os; assert os.path.exists('other.txt') == (os.popen('git branch --show-current')"
@@ -104,54 +119,121 @@ class MergeBlockTest(build.RepoCase):
         self.write(file, "from the run\n")
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T1")[0], 0)
         out = self.cli("finish", self.run)[1]
-        self.values = {"<from>": out.get("from") or "", "<branch>": out.get("run_branch") or "", "<the plan's Suite command>": suite}
+        self.values = {"<from>": out.get("from") or "", "<branch>": out.get("run_branch") or "", "<the suite command>": suite}
+
+    def commit(self, message, **files):
+        """Commit these files on the branch that is checked out. An ignored one too."""
+        for name, text in files.items():
+            self.write(name, text)
+        git(self.repo, "add", "-f", "--", *files)
+        git(self.repo, "commit", "-q", "-m", message)
+        return git(self.repo, "rev-parse", "HEAD")
 
     def commit_on_main(self, file):
         git(self.repo, "switch", "-q", "main")
-        self.write(file, "from main\n")
-        git(self.repo, "add", file)
-        git(self.repo, "commit", "-q", "-m", "Meanwhile")
+        made = self.commit("Meanwhile", **{file: "from main\n"})
         git(self.repo, "switch", "-q", RUN_BRANCH)
-        return git(self.repo, "rev-parse", "main")
+        return made
 
-    def lines(self):
+    def remote_moved(self, file):
+        """A bare remote that main follows, and a commit there that this repository has not seen."""
+        folder = Path(tempfile.mkdtemp(prefix="vafer-remote-"))
+        self.addCleanup(hooks.shutil.rmtree, folder, ignore_errors=True)
+        git(folder, "init", "-q", "--bare", "-b", "main", "bare.git")
+        git(self.repo, "remote", "add", "origin", (folder / "bare.git").as_posix())
+        git(self.repo, "push", "-q", "-u", "origin", "main")
+        git(folder, "clone", "-q", "bare.git", "other")
+        other = folder / "other"
+        (other / file).write_text("from others\n", encoding="utf-8")
+        git(other, "add", "-f", file)
+        git(other, "-c", "user.name=Other", "-c", "user.email=other@example.invalid", "commit", "-q", "-m", "By others")
+        git(other, "push", "-q")
+        return git(other, "rev-parse", "HEAD")
+
+    def lines(self, *met):
+        """The commands of the block without those whose condition is not met."""
         text = read(FINISH)
         self.assertIn("### Merge\n", text)
         [found] = fenced(part(text, "### Merge\n", "\n### "))
+        split = [[side.strip() for side in line.partition("  #")[::2]] for line in found]
+        self.assertEqual([when for _, when in split if when], [self.UPSTREAM, self.BEHIND, self.MOVED])
+        found = [line for line, when in split if not when or when in met]
         for name, value in self.values.items():
             found = [line.replace(name, value) for line in found]
-        found = [line.split("  #")[0].strip() for line in found]
         self.assertNotRegex("\n".join(found), r"[<>]")
         return found
 
     def shell(self, line):
-        return subprocess.run(line, shell=True, cwd=self.repo, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return subprocess.run([self.sh, "-c", line], cwd=self.repo, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
-    def test_the_block_merges_the_run_into_the_branch_it_left(self):
-        self.finished("src/t1.py")
-        before, tip = self.commit_on_main("other.txt"), git(self.repo, "rev-parse", RUN_BRANCH)
-        lines = self.lines()
-        self.assertEqual(len(lines), 4)
-        for line in lines:
+    def until_failure(self, *met):
+        """Run the lines up to the first that fails. Returns it with its error output, or None."""
+        for line in self.lines(*met):
             done = self.shell(line)
-            self.assertEqual(done.returncode, 0, f"{line}\n{done.stdout}{done.stderr}")
+            if done.returncode:
+                return line, done.stdout + done.stderr
+        return None
+
+    def merged(self, before, tip):
         self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
         self.assertEqual(git(self.repo, "rev-parse", "HEAD^1", "HEAD^2").split(), [before, tip])
         self.assertEqual(git(self.repo, "show", "HEAD:src/t1.py"), "from the run")
         self.assertEqual(git(self.repo, "rev-parse", RUN_BRANCH), tip)
         self.assertEqual(git(self.repo, "status", "--porcelain", "-uall"), "")
 
+    def test_without_a_remote_the_block_merges_into_the_branch_the_run_left(self):
+        self.finished("src/t1.py")
+        before, tip = self.commit_on_main("other.txt"), git(self.repo, "rev-parse", RUN_BRANCH)
+        self.assertEqual(len(self.lines(self.MOVED)), 5)
+        self.assertIsNone(self.until_failure(self.MOVED))
+        self.merged(before, tip)
+
+    def test_with_a_remote_the_work_of_others_comes_first(self):
+        self.finished("src/t1.py")
+        theirs, tip = self.remote_moved("other.txt"), git(self.repo, "rev-parse", RUN_BRANCH)
+        self.assertIsNone(self.until_failure(self.UPSTREAM, self.BEHIND, self.MOVED))
+        self.merged(theirs, tip)
+        self.assertEqual(git(self.repo, "log", "--first-parent", "-2", "--format=%s", "main").split("\n")[1], "By others")
+
     def test_a_conflict_stops_the_block_and_abort_restores_main(self):
         self.finished("README.md")
         before = self.commit_on_main("README.md")
-        switch, merge, *_ = self.lines()
-        self.assertEqual(self.shell(switch).returncode, 0)
-        self.assertNotEqual(self.shell(merge).returncode, 0)
+        self.assertEqual(self.until_failure(self.MOVED)[0], f"git merge --no-ff --no-commit '{RUN_BRANCH}'")
         self.assertIn("`git merge --abort`", read(FINISH))
         git(self.repo, "merge", "--abort")
         self.assertEqual(git(self.repo, "rev-parse", "main", "HEAD").split(), [before, before])
         self.assertEqual(git(self.repo, "status", "--porcelain", "-uall"), "")
         self.assertEqual(read(self.repo / "README.md"), "from main\n")
+
+    def stopped(self, line, *met):
+        """The block stops at this line and names .env, which keeps the text of the user."""
+        self.write(".env", "KEY=mine\n")
+        self.assertEqual(git(self.repo, "status", "--porcelain", "-uall"), "")
+        failed = self.until_failure(*met)
+        self.assertEqual(read(self.repo / ".env"), "KEY=mine\n")
+        self.assertIsNotNone(failed)
+        self.assertEqual(failed[0], line)
+        self.assertIn(".env", failed[1])
+
+    def test_a_file_that_the_run_stopped_tracking_stays(self):
+        self.commit("Settings", **{".env": "KEY=old\n"})
+        self.finished("src/t1.py")
+        git(self.repo, "rm", "-q", "--cached", ".env")
+        self.commit("Untrack", **{".gitignore": ".env\n"})
+        self.stopped("git switch --no-overwrite-ignore 'main'")
+
+    def test_an_ignored_file_that_others_began_to_track_stays(self):
+        self.commit("Rules", **{".gitignore": ".env\n"})
+        self.finished("src/t1.py")
+        self.remote_moved(".env")
+        self.stopped("git merge --ff-only --no-overwrite-ignore '@{u}'", self.UPSTREAM, self.BEHIND)
+
+    def test_an_ignored_file_that_the_branch_tracks_stays(self):
+        self.commit("Rules", **{".gitignore": ".env\n"})
+        self.finished("src/t1.py")
+        self.commit("Track", **{".env": "KEY=run\n"})
+        git(self.repo, "switch", "-q", "main")  # the user is back there already, with a file of that name
+        self.stopped(f"git switch --no-overwrite-ignore '{RUN_BRANCH}'")
 
 
 class FinishTextTest(unittest.TestCase):
@@ -169,7 +251,7 @@ class FinishTextTest(unittest.TestCase):
     def test_the_choice_comes_only_after_pass(self):
         text = read(FINISH)
         self.assertIn("**PASS.**", text)
-        passed, other = part(text, "**PASS.**", "**FAIL or INCOMPLETE.**"), part(text, "**FAIL or INCOMPLETE.**", "### Merge")
+        passed, other = part(text, "**PASS.**", "**FAIL or INCOMPLETE.**"), part(text, "**FAIL or INCOMPLETE.**", "**No run.**")
         self.assertEqual(re.findall(r"^\d\. (\w+)", passed, re.M), ["Merge", "Open", "Keep"])
         self.assertIn("one question", passed)
         self.assertIn("keep the branch", other)
@@ -178,9 +260,48 @@ class FinishTextTest(unittest.TestCase):
 
     def test_the_pull_request_carries_the_card(self):
         section = part(read(FINISH) + "\n### ", "### Pull request\n", "\n### ")
-        self.assertEqual(fenced(section), [["git push -u origin <branch>",
-            'gh pr create --base <from> --title "<the goal in one line>" --body-file "<run>/card.md"']])
+        self.assertEqual(fenced(section), [["git push -u origin '<branch>'",
+            'gh pr create --base \'<from>\' --title "<the goal in one line>" --body-file "<run>/card.md"']])
         self.assertIn("leave out `--base", section)  # a run without a starting branch
+
+    def test_the_skill_stays_short(self):
+        self.assertLessEqual(len(read(FINISH).split("---\n", 2)[2].split()), MAX_WORDS)
+
+    def test_a_branch_name_never_reaches_the_shell_bare(self):
+        commands = [line.split("  #")[0] for line in texts.code(read(FINISH)) if re.match(r"(?:git|gh) ", line)]
+        around = re.findall(r"(.?)<(?:from|branch)>(.?)", "\n".join(commands))
+        self.assertGreater(len(around), 5)
+        self.assertEqual(set(around), {("'", "'")})
+
+    def test_the_pull_request_text_is_safe_and_public(self):
+        section = part(read(FINISH), "### Pull request\n", "\n### ")
+        self.assertIn("A shell acts on quotes, backticks and dollar signs, so write the title without them.", section)
+        self.assertIn("look through it first for user names in paths, addresses and keys", section)
+
+    def test_a_branch_without_a_run_is_covered(self):
+        text = part(read(FINISH), "**No run.**", "### Merge")
+        for phrase in ("no verdict and no card", "Name uncommitted files", "Run the full suite", "After a PASS ask the question above",
+                       "`git merge-base`", "Write the pull request text from the commits"):
+            self.assertIn(phrase, text)
+        shell = posix()
+        if not shell:
+            self.skipTest("no POSIX shell")
+        [command] = [span for span in texts.code(text) if "vafer_verify.py" in span]
+        command = command.replace("<this skill's folder>", FINISH.parent.as_posix()).replace("<the suite>", "python -m unittest discover -s tests")
+        with tempfile.TemporaryDirectory() as tmp:
+            made = subprocess.run([shell, (ROOT / "evals/skill-selection/finish-1/project.sh").as_posix()], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            before = git(tmp, "status", "--porcelain", "-uall")
+            self.assertEqual(before, "?? tests/test_slug.py")
+            done = subprocess.run([shell, "-c", command], cwd=tmp, capture_output=True, text=True, encoding="utf-8",
+                                  env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            self.assertEqual((done.returncode, json.loads(done.stdout)["result"]), (0, "PASS"), done.stdout)
+            self.assertEqual(git(tmp, "status", "--porcelain", "-uall"), before)
+
+    def test_the_codex_build_skill_describes_the_closeout(self):
+        entry = read(ROOT / ".agents/skills/build/SKILL.md")
+        self.assertNotIn("read-only closeout", entry)
+        self.assertIn("[$vafer:finish](../finish/SKILL.md), which shows what is left and offers a merge, a pull request or keeping the branch", entry)
 
     def test_the_codex_entry_waits_for_the_choice(self):
         entry = read(ROOT / ".agents/skills/finish/SKILL.md")
@@ -223,8 +344,8 @@ class WorkspacePageTest(unittest.TestCase):
         for word in ("sibling", "worktree", "one writer", "vafer:finish"):
             self.assertIn(word, read(PAGE))
 
-    def test_each_skill_that_writes_names_the_page(self):
-        for name in WRITERS:
+    def test_every_skill_names_the_page(self):
+        for name in sorted(ELEVEN):
             with self.subTest(skill=name):
                 self.assertEqual(self.named(ROOT / "skills", name), [PAGE.resolve()])
         self.assertEqual(self.named(ROOT / ".agents/skills", "build"), [PAGE.resolve()])
@@ -240,7 +361,7 @@ class WorkspacePageTest(unittest.TestCase):
             self.assertEqual({p.parent.name for p in bundle.glob("*/SKILL.md")}, ELEVEN)
             links = re.findall(r"\]\(([^)]*workspace\.md)\)", read(bundle / "SKILL.md"))
             self.assertEqual([os.path.normpath(bundle / link) for link in links], [str(page)])
-            for name in WRITERS:
+            for name in sorted(ELEVEN):
                 self.assertEqual(self.named(bundle / ".source/skills", name), [page], name)
             self.assertEqual(self.named(bundle, "build"), [page])
 

@@ -9,7 +9,7 @@ metadata:
 
 # VAFER Review a change
 
-A review changes no code and makes no commit. Comments that somebody left on your change are the second part.
+A review changes no code and makes no commit. Comments that somebody left on your change are the second part. Follow the checkout rules in `../build/references/workspace.md`.
 
 ## Review a change
 
@@ -32,12 +32,14 @@ Every comment is a claim about the code, whoever wrote it. Read all of them firs
 
 1. Open the named place in the current commit, since the comment may be about an older one. Reproduce the problem or trace it through the code.
 2. Decide.
-   - **It holds.** Write a test that fails because of it, make the smallest fix and run the tests for that place.
+   - **It holds.** Write a test that fails because of it, make the smallest fix and run the tests for that place. Commit it locally, one commit per comment.
    - **It does not hold.** Leave the code alone and note what speaks against it, such as a line, a test result or a sentence in the spec.
    - **It asks for more than the task.** Look for a use in the project. Without one, list it as a follow-up.
    - **It is unclear, or contradicts the spec or an earlier decision of the user.** Ask one concrete question. Go on with the comments that do not depend on the answer.
    - **It cannot be checked here.** Say what is missing.
 3. Report a table with the comment, your decision and the evidence, for example a commit or `file:line`.
+
+On the branch of a Build run these commits make its PASS stale. Then a fresh reader follows `brief "<run>" review`, and `status "<run>"` runs again, before anybody calls it ready.
 
 Agree after the check, not before, and give a result where others would give thanks. If you turned a comment down and were wrong, say so in one sentence and fix it.
 

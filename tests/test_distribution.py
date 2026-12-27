@@ -99,6 +99,23 @@ class Distribution(unittest.TestCase):
             with self.assertRaises(ValueError):
                 package.version(target / ".source")
 
+    def test_the_readme_promises_what_the_scripts_do(self):
+        readme, log = ((ROOT / name).read_text("utf-8") for name in ("README.md", "CHANGELOG.md"))
+        for gone in ("verdict and log path", "scoped verdict with logs", "run scoped tests → write verify.json"):
+            self.assertNotIn(gone, readme)
+        for phrase in ("reports the scope, the verdict and the end of the output", "A scoped verdict with the end of the output",
+                       "run scoped tests → report the verdict and the end of the output", "`app/[slug]/page.tsx`",
+                       "A second `gate`, `package` or `start` in the same checkout waits", "`kept`"):
+            self.assertIn(phrase, readme)
+        for phrase in ("One gate at a time", "`app/[slug]/page.tsx`", "a branch you built without VAFER"):
+            self.assertIn(phrase, log)
+        for script in (ROOT / "skills/build/scripts").glob("*.py"):  # the tree of the README
+            self.assertIn(script.name, readme)
+
+    def test_paid_eval_results_stay_out_of_git(self):
+        found = subprocess.run(["git", "check-ignore", "evals/results/run/report.json"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual((found.returncode, found.stdout.strip()), (0, "evals/results/run/report.json"))
+
     def test_windows_linux_automation(self):
         ci = (ROOT / ".github/workflows/test.yml").read_text("utf-8")
         for item in ("windows-latest", "ubuntu-latest", "python -m unittest discover -s tests -v",

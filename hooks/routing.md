@@ -7,7 +7,7 @@ VAFER: use the matching Skill tool.
 | Many ideas, names | vafer:brainstorm | 8-17 agents |
 | Decide how one feature should work | vafer:design | session |
 | Turn a decided change into a plan | vafer:plan | 0-1 agent |
-| Execute an approved plan | vafer:build | 0-1 agent up to 3 tasks, then 1/task + 2 |
+| Execute an approved plan | vafer:build | 0-1 agent up to 3 tasks, else 1/task + 2; high-risk +1 |
 | Diagnose a failure, fix a bug | vafer:debug | session |
 | Check changes, test results | vafer:verify | session |
 | Compare prompt versions | vafer:eval | 15-33 agents |
@@ -16,8 +16,8 @@ VAFER: use the matching Skill tool.
 
 Localize progress names. One writer, in place. No sibling folder or worktree unless requested.
 
-Respect plan-only and diagnosis. Present one plan with costs, wait for yes, honor existing approval. Verify delivery.
+Respect plan-only and diagnosis. Present one plan with costs, wait for yes, honor approval. Verify delivery.
 
-Workflows need consent. Explicit requests at that scale count. Simple tasks get a direct answer.
+Workflows need consent. Explicit requests at that scale count. Simple tasks: direct answer.
 
 VAFER works without superpowers. With both, the skill named by user or project wins, then VAFER for these situations, superpowers for the rest, never both for one step.

@@ -93,6 +93,7 @@ class HookConfigTests(unittest.TestCase):
         self.assertEqual(EMPHATIC.findall(text), [])
         for name in SKILL_NAMES:
             self.assertRegex(text, rf"\| vafer:{name} \|", name)  # one table row per skill
+        self.assertIn("| vafer:build | 0-1 agent up to 3 tasks, else 1/task + 2; high-risk +1 |", text)
         for part in ("Skill tool", "wait", "yes", "superpowers", "direct answer"):
             self.assertIn(part, text)
 

@@ -10,7 +10,7 @@ metadata:
 
 # VAFER Brainstorm
 
-A brainstorm goes wrong when three things happen at once: having ideas, building on them and judging them. The workflow keeps them apart. Ideators work alone, each from a different angle, so nobody anchors on the first idea. Builders combine and stretch the ideas. Only then do three judges score every idea, each on one criterion.
+A brainstorm goes wrong when having ideas, building on them and judging them happen at once. The workflow keeps them apart. Ideators work alone, each from a different angle, so nobody anchors on the first idea. Builders combine and stretch the ideas. Only then do three judges score every idea, each on one criterion.
 
 ## Frame the topic
 
@@ -30,7 +30,7 @@ In an interactive session, ask at most three questions, and only when the answer
 | standard | The default | 12 | about 4 min |
 | deep | The user wants many ideas, or the decision is a big one | 17 | about 8 min |
 
-Tell the user the depth, the number of agents and the expected time in one line. Launch at once after `/vafer:brainstorm` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
+Tell the user the depth, agents and expected time in one line. Launch at once after `/vafer:brainstorm` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
 
 ```
 Workflow({
@@ -46,7 +46,7 @@ Workflow({
 })
 ```
 
-Write the run path absolute, with forward slashes, and pass `args` as an object. Three more args are optional:
+Write the run path absolute, with forward slashes, and pass `args` as an object. Follow the checkout rules in `../build/references/workspace.md`. Three more args are optional:
 
 - `lenses`: your own angles as `[{name, how}]`, when the default ones fit the topic badly. The defaults are the user's seat, first principles, borrowed from elsewhere, inversion and extremes; deep adds the pragmatist, the contrarian and the trend rider. For a name, angles such as sound, metaphor and other languages fit better.
 - `avoid`: the titles from an earlier round, so that a new round goes elsewhere.

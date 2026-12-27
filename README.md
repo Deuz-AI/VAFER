@@ -27,7 +27,7 @@ The [changelog](CHANGELOG.md) has the details and the steps for upgrading.
 
 > VAFER’i kullan. Son değişiklikleri doğrula ve hangi testleri çalıştırdığını göster.
 
-**Verify** runs the relevant tests and reports the scope, verdict and log path.
+**Verify** runs the relevant tests and reports the scope, the verdict and the end of the output.
 
 > Use VAFER to plan a CSV export. An empty report should have only a header. Stop before coding.
 
@@ -85,9 +85,9 @@ Use `/vafer:…` in Claude Code or `$vafer:…` in this Codex checkout. Pick any
 | [`vafer:plan`](skills/plan/SKILL.md) | `/vafer:plan <change>` | A checked task list with files, interfaces, dependencies and tests. |
 | [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a tested commit for each task and a card with the evidence. Up to three tasks are built in your session, larger plans by a workflow. |
 | [`vafer:debug`](skills/debug/SKILL.md) | `/vafer:debug <failure>` | Evidence for the cause. Ask for a fix to include a regression test and a correction. |
-| [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with logs or a delivery check for a Build run. |
+| [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with the end of the output, or a delivery check for a Build run. |
 | [`vafer:review`](skills/review/SKILL.md) | `/vafer:review <run>` | Findings with file, line and evidence, or a checked answer to each of the review comments you received. |
-| [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | What is left and what VAFER did. After PASS, the choice to merge, open a pull request or keep the branch. |
+| [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | What is left and what VAFER did. After PASS, the choice to merge, open a pull request or keep the branch. It also closes a branch built without VAFER, once its full suite passes. |
 | [`vafer:eval`](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | A controlled comparison of prompt versions on frozen inputs, with an estimate before launch. |
 
 <details>
@@ -147,9 +147,11 @@ After a task's test passes, the gate puts the task's non-test files back to thei
 | weak | The test broke before an assertion, for example because a new module was missing. For Python the gate then keeps the files, empties the functions the task added or changed and decides on that run. Otherwise a reviewer has to read the test. |
 | exempt | The plan gave a reason with `Proof: exempt: <reason>`, or only tests changed. The reviewer judges the reason. |
 
-The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is interrupted, the next `start`, `gate` or `package` puts the files back first.
+The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is interrupted, the next `start`, `gate` or `package` puts the files back first, and records the commit when the gate had already made it.
 
-A test run or a commit hook can write files that no task declares and `.gitignore` does not cover, such as a coverage report or a failure screenshot. The gate moves new ones to `logs/T1-left/` in the run folder and goes on without them, and `package` moves those of the suite to `logs/suite-left/`. `status` and the card name them, and the reviewer checks whether one belongs in the branch. A file that was there before stays where it is and stops the gate.
+A second `gate`, `package` or `start` in the same checkout waits for the first. When the first was a gate for the same task, the second prints its result and runs nothing. If the first takes longer than the timeout, the second refuses with exit 2 and records nothing.
+
+A test run or a commit hook can write files that no task declares and `.gitignore` does not cover, such as a coverage report or a failure screenshot. The gate moves new ones to `logs/T1-left/` in the run folder and goes on without them, and `package` moves those of the suite to `logs/suite-left/`. `status` and the card name them, and the reviewer checks whether one belongs in the branch. A file that was there before stays where it is and stops the gate. When the test changed a tracked file outside the task or a `.gitignore`, the gate stops too, names every such file and moves none. If you edit a file of the task while the gate runs the test without the change, your edit is kept as a git blob and named under `kept`.
 
 `status` also writes `card.md`, the summary to show the user and to paste into a pull request. Ask for a translation if you want one. It has one row per requirement with the tasks, the result without the change, the commits and the reviewer's evidence. Everything still open follows below the table. The card is written for everybody who can see the repository. For a weak test it names the error and leaves the message to the log and `status`. Paths inside the project are relative, your home folder is `~`, and a word such as `@media` stands in code marks, so nobody is notified. It repeats what the plan and the reviewer say, so read it before you send it.
 
@@ -208,7 +210,7 @@ vafer:build           start → one task at a time: test first, code, gate commi
 vafer:review          read the change → check requirements, callers and tests → report findings; for received comments: check each claim → fix or answer with evidence
 vafer:finish          show what is left and what happened → after PASS ask once: merge, pull request or keep
 vafer:debug           reproduce → test a hypothesis → regression test and fix when requested → verify
-vafer:verify          check Build evidence or run scoped tests → write verify.json
+vafer:verify          check Build evidence or run scoped tests → report the verdict and the end of the output
 vafer:eval            prep the cells → one agent per cell, all at once → blind judges in both orders → script scores → verdict
 ```
 
@@ -335,15 +337,15 @@ The times and the vafer:eval agent counts are estimates for the current versions
 
 | Command | What it does |
 |---|---|
-| `lint <plan>` | Checks plan format, spec coverage and complete signatures. The flag `ignored-file` names a file that `.gitignore` covers, since no commit would hold it. Prints the tasks in build order, `mode` (`session` for up to three tasks, `workflow` for more) and the expected agents and minutes. |
-| `start <run> <plan> <repo>` | Refuses a dirty tree and a git without a known author, creates the run branch and skips tasks the ledger shows as passed. When a run was cut off, it goes on with the unfinished edits of the next task. `--python "py -3"` sets the launcher that the briefs print. |
+| `lint <plan>` | Checks plan format, spec coverage and complete signatures. The flag `ignored-file` names a file that `.gitignore` covers, since no commit would hold it. Paths may contain square brackets, as in `app/[slug]/page.tsx`, but no `*` or `?`. Prints the tasks in build order, `mode` (`session` for up to three tasks, `workflow` for more) and the expected agents and minutes. |
+| `start <run> <plan> <repo>` | Refuses a dirty tree and a git without a known author, creates the run branch and skips tasks the ledger shows as passed. When a run was cut off, it goes on with the unfinished edits of the next task. For an unfinished correction it refuses and names the `brief` command that continues it. `--python "py -3"` sets the launcher that the briefs print. |
 | `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, which can send it back to `implement` once, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
-| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. `left` names new files that the test or a hook left behind, now in `logs/T1-left/`. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
+| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. `left` names new files that the test or a hook left behind, now in `logs/T1-left/`. A successful replay returns the original commit. When another git process holds the index for more than five seconds, the gate refuses and counts no attempt. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
 | `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
 | `gate <run> --fix` | Tests and commits the correction after a review with open points, as `R1`. It has two attempts. After a first failure the edits stay, and `brief <run> fix` gives the reason and the log. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. After a second failure the edits move to `logs/R1-parked.patch` and the files return to the last commit. `gate <run> --fix --blocked --reason "<sentence>"` ends the correction before that. |
 | `doctor <run>` or `finish <run>` | Two names for one inventory: the current branch, `run_branch`, `from` (the branch the run left), worktrees, ignored directories, active changes and recorded events. All files stay in place. For a folder without a build, these two and `status` say that none was started there, with exit 2. |
 | `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt, and as `left` the files that the suite left behind. Each new package requires a fresh review of its HEAD. |
-| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `rejected` holds what independent reviews found wrong in a task, `patches` names the saved edits of parked tasks, `left` the files that test runs left behind and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
+| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `rejected` holds what independent reviews found wrong in a task, `patches` names the saved edits of parked tasks, `left` the files that test runs left behind, `kept` the edits that a gate replaced, as git blobs, and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`
 
@@ -374,9 +376,9 @@ skills/
   brainstorm/            SKILL.md · workflows/brainstorm.js
   design/                SKILL.md · references/spec.md
   plan/                  SKILL.md · references/example.md
-  build/                 SKILL.md · references/plan-format.md · references/workspace.md · briefs/ · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py · scripts/vafer_proof.py · scripts/vafer_card.py
+  build/                 SKILL.md · references/plan-format.md · references/workspace.md · briefs/ · workflows/build.js · scripts/vafer_build.py, the command, and its modules vafer_brief.py · vafer_card.py · vafer_delivery.py · vafer_fix.py · vafer_gate.py · vafer_lock.py · vafer_plan.py · vafer_proof.py · vafer_run.py
   debug/                 SKILL.md
-  verify/                SKILL.md · scripts/vafer_verify.py
+  verify/                SKILL.md · scripts/vafer_verify.py · scripts/vafer_workspace.py
   review/                SKILL.md
   finish/                SKILL.md
   eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py
@@ -387,7 +389,7 @@ docs/history/            evaluation records
 docs/artwork/            Three.js scene, animation and static cover
 ```
 
-The tests run offline. The [skill-selection prompts](evals/README.md) are optional and paid. The four workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
+The tests run offline. The [skill-selection prompts](evals/README.md) are optional and paid. The workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
 
 </details>
 

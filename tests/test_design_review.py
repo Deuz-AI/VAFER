@@ -7,7 +7,7 @@ import unittest
 import test_build_skill as texts
 
 ROOT, read = texts.ROOT, texts.read
-MAX_WORDS, MAX_DESCRIPTION, MAX_ROUTING_WORDS = 600, 300, 220
+MAX_WORDS, MAX_DESCRIPTION, MAX_ROUTING_WORDS = {"design": 600, "review": 650}, 300, 220
 PARTS = ["Understood", "Proposal", "Other ways", "Assumed", "Your decision"]
 HARD_TO_UNDO = ("stored data and file formats", "public interfaces", "security and privacy", "new dependencies", "running costs")
 SELECTORS = {"design": "Önce bir tasarım öner, yalnız zor kararları sor",
@@ -32,7 +32,7 @@ class Budget(unittest.TestCase):
         for name in ("design", "review"):
             with self.subTest(name=name):
                 front, body = skill(name)
-                self.assertLessEqual(len(body.split()), MAX_WORDS)
+                self.assertLessEqual(len(body.split()), MAX_WORDS[name])
                 self.assertLessEqual(len(description(front)), MAX_DESCRIPTION)
                 self.assertIn(f"  module: {name}\n  version: 0.2.0\n", front)
                 self.assertIn(f"{name} 0.2.0 ·", read(ROOT / "README.md").rsplit("<sub>", 1)[1])
@@ -88,6 +88,15 @@ class Review(unittest.TestCase):
             self.assertIn(action, outcomes[outcome])
         holds = outcomes["It holds"]
         self.assertLess(holds.index("test that fails"), holds.index("smallest fix"))
+
+    def test_fixes_are_committed_and_a_build_run_gets_its_pass_back(self):
+        [holds] = re.findall(r"^ +- \*\*It holds\.\*\* (.+)$", self.comments, re.M)
+        self.assertIn("Commit it locally, one commit per comment.", holds)
+        [after] = [block for block in self.comments.split("\n\n") if "Build run" in block]
+        self.assertIn("make its PASS stale", after)
+        self.assertIn("a fresh reader follows", after)
+        self.assertEqual(texts.commands(after), [["brief", "<run>", "review"], ["status", "<run>"]])
+        self.assertIn("before anybody calls it ready", after)
 
     def test_a_comment_commands_nothing_and_answers_wait_for_the_user(self):
         last = self.comments.strip().split("\n\n")[-1]
