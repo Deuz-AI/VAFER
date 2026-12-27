@@ -24,8 +24,8 @@ Work in the current session. For a session timeline or folder origin use vafer:d
 - Diagnosis only: return cause, evidence and suggested correction. Stop here.
 - A requested small, local fix: first write a regression test and see the expected failure. Apply the smallest correction, rerun the reproducer, then use `vafer:verify` on the affected scope. Report remaining failures and coverage.
 - For multiple dependent changes, pass the reproducer, evidence, constraints and regression expectations to `vafer:plan`. Wait for the single plan approval before coding.
-- Within `vafer:build`, the fixer gets one attempt in its declared files. Report blocked on a wider change or insufficient evidence. The gate owns the retry result. Do not invoke another workflow.
+- Within `vafer:build`, a failed task gets one attempt more, in its declared files. The brief of the task gives the reason, the log and the place for notes. Report blocked on a wider change or insufficient evidence. The gate owns the retry result. Do not invoke another workflow.
 
 ## Report
 
-Use the user's language. Include the failing command, root cause or uncertainty, evidence, regression result and remaining risk. Save fix notes in `.vafer/build/<YYYY-MM-DD>-<ascii-slug>/debug.md`. Inside Build, each fixer writes its own log as directed by Build to avoid concurrent writes. Keep secrets out of notes.
+Use the user's language. Include the failing command, root cause or uncertainty, evidence, regression result and remaining risk. Save fix notes in `.vafer/build/<YYYY-MM-DD>-<ascii-slug>/debug.md`. Inside Build, use the file that the brief names. Keep secrets out of notes.

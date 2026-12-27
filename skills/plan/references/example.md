@@ -51,7 +51,7 @@ Do: Write tests/test_cli_export.py first, with load_totals patched to return two
 Then add the export subcommand to the argparse parser in main(argv: list[str]) -> int. Write the rows with csv.writer into a string, then call write_atomic.
 ```
 
-T1 and T2 share no file and no Need, so they build at once; T3 waits for both. T3's Consumes repeats the Produces lines word for word, so its implementer calls the helpers by the names the other two chose without seeing their code. Each failure case in `spec.md` became an assertion in the task that owns the code.
+The three are built in this order. T1 and T2 share no file and no Need, so T2 is still built when T1 fails; T3 needs both. T3's Consumes repeats the Produces lines word for word, so its implementer calls the helpers by their exact names. Each failure case in `spec.md` became an assertion in the task that owns the code.
 
 ## The same T3, written weakly
 

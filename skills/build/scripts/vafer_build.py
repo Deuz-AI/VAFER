@@ -3,12 +3,14 @@
 
 Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 refused or bad input
 (then the object is {"ok": false, "error": "..."}).
-  lint <plan.md>  -> {ok, goal, suite, spec, tasks, flags, est_agents, est_minutes}; exit 1 on flags.
+  lint <plan.md>  -> {ok, goal, suite, spec, tasks, flags, mode, est_agents, est_minutes}; exit 1 on flags.
       tasks: [{id, title, files, needs, consumes, produces, covers, run, proof, risk, effort, do}] in plan order, which
-      is build order; flags: [{kind, task, detail}]; est_agents: start, one per task and per high-risk task, review.
+      is build order; flags: [{kind, task, detail}]; mode: session for up to three tasks, workflow for more.
+      est_agents: the review and one per high-risk task; in a workflow also the start and one per task.
   start <run> <plan.md> <repo> [--python python]  -> the lint fields plus {run, repo, branch, created_branch, base, done,
       verified, parked, held, retrying, unfinished, pending_reviews}. tasks and the estimates cover only what is still
-      to build, as {id, title, files, needs, risk, effort}; held: the files of parked tasks, which no other task may touch.
+      to build, as {id, title, files, needs, risk, effort}; mode belongs to the whole plan. held: the files of parked
+      tasks, which no other task may touch.
       Refuses a git without a known author and a dirty tree, creates vafer-build/<run name> when on main or master,
       records the base and resumes from <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
       the next task to build, and names them in unfinished. --python is the launcher in the commands that a brief
@@ -142,7 +144,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
                "base": base, "done": done, "verified": verified, "tasks": left, "pending_reviews": pending,
                "parked": parked, "held": [f for t in result["tasks"] if t["id"] in parked for f in t["files"]],
                "retrying": groups["failed"], "unfinished": unfinished,
-               **estimate(left, len(pending), final=(left or done) and not verified)}
+               **estimate(left, result["mode"], len(pending), final=(left or done) and not verified)}
 
 def cmd_package(run: Path, timeout: int):
     state = load(run)
@@ -246,9 +248,8 @@ def run_folder(run: Path) -> Path:
     repo = read_record(run / "run.json").get("repo")
     return output_dir(repo, run) if isinstance(repo, str) else run
 
-def main(argv=None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a legacy code page
+def arguments() -> Parser:
+    """The parser of the command line. The tests hold every command that a text shows against it."""
     parser = Parser(prog="vafer_build.py", description="Gate a vafer:build plan task by task.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name, places in (("lint", ("plan",)), ("start", ("run", "plan", "repo")), ("gate", ("run",)),
@@ -267,8 +268,13 @@ def main(argv=None) -> int:
         sub.choices["gate"].add_argument(option)
     sub.choices["brief"].add_argument("role")
     sub.choices["brief"].add_argument("--task")
+    return parser
+
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a legacy code page
     try:
-        a = parser.parse_args(argv)
+        a = arguments().parse_args(argv)
         if a.cmd in ("gate", "package", "status"):
             a.run = run_folder(a.run)
         code, out = {"doctor": lambda: inspect_run(a.run), "finish": lambda: inspect_run(a.run),

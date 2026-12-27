@@ -6,9 +6,9 @@ Run `scripts/vafer_build.py lint <plan.md>` before building.
 
 Before the first task:
 
-- `Goal:` one sentence on what the build delivers.
+- `Goal:` one sentence on the result.
 - `Suite:` the command that runs the whole test suite. `package` runs it on the finished branch.
-- `Spec:` existing spec path relative to plan, then repo. Optional for old plans. Use one line per criterion, e.g. `- AC1: Empty input returns []`.
+- `Spec:` existing spec path relative to plan, then repo. Optional for old plans. One line per criterion, e.g. `- AC1: Empty input returns []`.
 
 ## Task block
 
@@ -17,19 +17,19 @@ Each task starts with `## T<n>: <title>`, which becomes the commit message. Fiel
 - `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No wildcards, folders, absolute paths or `..`. Other edits stop the gate.
 - `Needs:` earlier task ids this task builds on, or `none`.
 - `Consumes:` names (functions, files, settings) this task uses from a task in its Needs chain. Optional.
-- `Produces:` names later tasks may consume. Separate signatures at top level with commas or semicolons.
+- `Produces:` names later tasks may consume. Separate signatures with commas or semicolons.
 - `Covers:` criterion IDs, e.g. `AC1, AC2`. Each spec ID needs at least one task. Omit for unnumbered specs.
-- `Run:` one test command for this task. Use a targeted test from the repo root, portable between cmd.exe and sh.
+- `Run:` one targeted test command from the repo root, portable between cmd.exe and sh.
 - `Proof:` only `exempt: <reason>`, for a refactor or docs edit. Otherwise the gate reruns `Run:` without the change and refuses a pass. The reviewer sees the reason.
 - `Risk:` `normal` (default) or `high` for an independent task review.
 - `Effort:` `low`, `medium` (default) or `high`, the implementer's reasoning effort.
-- `Do:` what to build, to the end of the block; may span lines.
+- `Do:` what to build, to the end of the block.
 
 ## Rules lint checks
 
-Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; at most 12 tasks.
+Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; no file git ignores; at most 12 tasks.
 
-Tasks are built in plan order, one by one. Declare shared state in Needs.
+Tasks are built one by one in plan order, up to three in the session, more as a workflow. Declare shared state in Needs.
 
 ## Example
 

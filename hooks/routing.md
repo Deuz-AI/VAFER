@@ -7,7 +7,7 @@ VAFER: use the matching Skill tool.
 | Many ideas or names | vafer:brainstorm | 8-17 agents |
 | Decide how one feature should work | vafer:design | session |
 | Turn a decided change into a coding plan | vafer:plan | 0-1 agent |
-| Execute an approved plan | vafer:build | 2/task + reviews + 2 |
+| Execute an approved plan | vafer:build | 0-1 agent up to 3 tasks, then 1/task + 2 |
 | Diagnose a failure or fix a bug | vafer:debug | session |
 | Check changes or test results | vafer:verify | session |
 | Compare prompt versions | vafer:eval | 15-33 agents |

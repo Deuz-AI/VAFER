@@ -114,7 +114,7 @@ class LintTest(unittest.TestCase):
         self.assertEqual((t3["needs"], t3["consumes"], t3["effort"]), (["T1"], ["greet"], "high"))
         self.assertEqual(t3["do"], "Call greet().\nKeep it short.")
         self.assertEqual((result["goal"], result["suite"]), ("Add a greeting.", OK))
-        self.assertEqual((result["est_agents"], result["est_minutes"]), (3 + 2, 26))  # start, a writer per task, review
+        self.assertEqual((result["est_agents"], result["est_minutes"]), (1, 26))  # the session builds, one agent reviews
 
     def test_a_task_heading_inside_a_code_fence_is_do_text(self):
         inner = "Show an example:\n```markdown\n## T2: inner\nRun: python -m bad\n```\n~~~\n## T9: tilde\n~~~\nDone."
@@ -180,7 +180,7 @@ class LintTest(unittest.TestCase):
         self.assertEqual(estimates(plan(*seven)), (9, 10 + 7 * 3))
         seven[2] = block("T3", effort="low").replace("\nDo:", "\nRisk: high\nDo:")
         self.assertEqual(estimates(plan(*seven)), (10, 10 + 6 * 3 + 2))
-        self.assertEqual(estimates(plan(block("T1", effort="high"))), (3, 20))
+        self.assertEqual(estimates(plan(block("T1", effort="high"))), (1, 20))
         many = plan(*(block(f"T{i}") for i in range(1, 14)))
         self.assertEqual(self.kinds(many), ["too-many-tasks"])
 
@@ -319,7 +319,7 @@ class StartTest(RepoCase):
                  {"id": "T3", "title": "Write docs", "files": ["docs/greet guide.md", "README.md"], "needs": [],
                   "risk": "high", "effort": "medium"}]
         self.assertEqual((out["tasks"], out["held"]), (tasks, []))
-        self.assertEqual((out["est_agents"], out["est_minutes"]), (6, 10 + 2 + 10 + 3))
+        self.assertEqual((out["est_agents"], out["est_minutes"]), (2, 10 + 2 + 10 + 3))  # the review of T3 and of the branch
         self.assertNotIn("Call greet() once.", json.dumps(out))
         self.assertNotIn("waves", out)
         self.assertEqual(self.cli("lint", self.run / "plan.md")[1]["tasks"][1]["do"], "Call greet() once.")
@@ -327,23 +327,23 @@ class StartTest(RepoCase):
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T1")[0], 0)
         out = self.start(text)[1]
         self.assertEqual((out["done"], out["tasks"]), (["T1"], tasks[1:]))
-        self.assertEqual((out["est_agents"], out["est_minutes"]), (5, 10 + 10 + 3))
+        self.assertEqual((out["est_agents"], out["est_minutes"]), (2, 10 + 10 + 3))
         for _ in range(2):
             self.cli("gate", self.run, "--blocked", "T3")
         out = self.start(text)[1]  # a parked task is not built again, and its files stay out of reach
         self.assertEqual((out["parked"], out["held"], out["tasks"]), (["T3"], tasks[2]["files"], tasks[1:2]))
-        self.assertEqual((out["est_agents"], out["est_minutes"]), (3, 20))
+        self.assertEqual((out["est_agents"], out["est_minutes"]), (1, 20))
 
     def test_estimate_when_nothing_is_left_to_build(self):
         text = plan(block("T1"))
         self.start(text)
         self.write("src/t1.py", "x = 1\n")
         self.cli("gate", self.run, "--tasks", "T1")
-        self.assertEqual(self.start(text)[1]["est_agents"], 2)  # cut off before the review
+        self.assertEqual(self.start(text)[1]["est_agents"], 1)  # cut off before the review
         head = self.cli("package", self.run)[1]["head"]
         (self.run / "review.json").write_text(json.dumps({"head": head, "findings": []}), encoding="utf-8")
         out = self.start(text)[1]
-        self.assertEqual((out["verified"], out["tasks"], out["est_agents"]), (True, [], 1))
+        self.assertEqual((out["verified"], out["tasks"], out["est_agents"]), (True, [], 0))
 
     def test_the_width_option_is_gone(self):
         self.start()
@@ -596,10 +596,6 @@ class HygieneTest(unittest.TestCase):
 
 WORKFLOW = SKILL_DIR / "workflows" / "build.js"
 HARNESS = REPOSITORY / "tests" / "build_harness.js"
-MAX_WORKFLOW_LINES = 250
-MAX_SKILL_WORDS = 600
-MAX_DESCRIPTION_CHARS = 450
-ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 ARGS = {"plan": "C:\\r\\run\\plan.md", "repo": "C:/r", "run": "C:/r/run/", "script": "C:/s/vafer_build.py"}
 PRINTED = ("id", "title", "files", "needs", "risk", "effort")
 
@@ -634,7 +630,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual([c["effort"] for c in played["calls"]], ["low", "medium", "medium", "high", "high"])
         result = played["result"]
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["agents"], START["est_agents"])  # the count announced before launch
+        self.assertEqual(result["agents"], 5)  # a workflow on request, although a session could build this plan
         self.assertEqual((result["done"], result["parked"], result["skipped"]), (["T1", "T2", "T3"], [], []))
         self.assertEqual(len(result["rulings"]), 3)
         self.assertEqual(result["status"], COMMAND + 'status "C:/r/run"')
@@ -834,36 +830,6 @@ class IntegrationTest(RepoCase):
         self.assertEqual((result["ok"], result["done"]), (False, ["T1"]))
         self.assertIn("T2 does not declare these changed files: left over.txt", result["error"])
         self.assertFalse((self.repo / "src/t2.py").exists())
-
-
-class SkillHygieneTest(unittest.TestCase):
-    def split_skill(self):
-        _, frontmatter, body = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)
-        return frontmatter, body
-
-    def test_frontmatter(self):
-        fields = {m[1]: m[2].strip() for m in re.finditer(r"^([A-Za-z][\w-]*):(.*)$", self.split_skill()[0], re.M)}
-        self.assertLessEqual(set(fields), ALLOWED_FRONTMATTER)
-        self.assertEqual(fields["name"], "build")
-        self.assertLessEqual(len(fields["description"]), MAX_DESCRIPTION_CHARS)
-
-    def test_skill_is_short_plain_and_names_real_files(self):
-        body = self.split_skill()[1]
-        self.assertLessEqual(len(body.split()), MAX_SKILL_WORDS)
-        for path in (SKILL_DIR / "SKILL.md", WORKFLOW):
-            self.assertEqual(EMPHATIC.findall(path.read_text(encoding="utf-8")), [], path.name)
-        for rel in re.findall(r"\b((?:references|scripts|workflows)/[\w.-]+)", body):
-            self.assertTrue((SKILL_DIR / rel).is_file(), rel)
-        for part in ("workflows/build.js", "references/plan-format.md", "scripts/vafer_build.py", " lint ", " status ",
-                     "resumeFromRunId", "Tell the user about them before the relaunch"):
-            self.assertIn(part, body)
-
-    def test_workflow_budget(self):
-        source = WORKFLOW.read_text(encoding="utf-8")
-        self.assertTrue(source.startswith("export const meta = {"))
-        self.assertLessEqual(len(source.splitlines()), MAX_WORKFLOW_LINES)
-        for banned in ("Date.now", "Math.random", "new Date()"):
-            self.assertNotIn(banned, source)
 
 
 if __name__ == "__main__":

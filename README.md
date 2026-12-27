@@ -79,7 +79,7 @@ Use `/vafer:…` in Claude Code or `$vafer:…` in this Codex checkout. Pick any
 | [`vafer:brainstorm`](skills/brainstorm/SKILL.md) | `/vafer:brainstorm <topic>` | Ranked concepts, tradeoffs and promising long shots. |
 | [`vafer:design`](skills/design/SKILL.md) | `/vafer:design <feature>` | A decision and a spec with testable acceptance criteria. |
 | [`vafer:plan`](skills/plan/SKILL.md) | `/vafer:plan <change>` | A checked task list with files, interfaces, dependencies and tests. |
-| [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a commit for each passing task and a record for resuming work. |
+| [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a tested commit for each task and a card with the evidence. Up to three tasks are built in your session, larger plans by a workflow. |
 | [`vafer:debug`](skills/debug/SKILL.md) | `/vafer:debug <failure>` | Evidence for the cause. Ask for a fix to include a regression test and a correction. |
 | [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with logs or a delivery check for a Build run. |
 | [`vafer:workspace`](skills/workspace/SKILL.md) | `/vafer:workspace <project>` | Choose a working directory. |
@@ -100,7 +100,7 @@ The parallel workflows and their cache run in Claude Code. See the [Codex previe
 | vafer:brainstorm | Workflow | Sequential idea generation and judging |
 | vafer:design | Project files | Project files |
 | vafer:plan | Python 3, optional fresh reader for four or more tasks | Same, serial task order |
-| vafer:build | Workflow, Git, Python 3, clean working tree | Git, Python 3, clean working tree |
+| vafer:build | Git, Python 3, clean working tree. Workflow for four or more tasks, otherwise the session builds them | Git, Python 3, clean working tree. The session builds every plan |
 | vafer:debug | Project and shell | Project and shell |
 | vafer:verify | Python 3, shell, project tests and Git for Build | Same |
 | vafer:workspace | Project files and Git | Project files and Git |
@@ -123,7 +123,7 @@ For the CSV export above, you can follow one requirement through the whole run.
 |---|---|
 | Design | `spec.md` records `- AC1: An empty report has only the header.` |
 | Plan | A task lists `Covers: AC1` and the command that tests the exact output. Lint catches missing coverage or dependencies. |
-| Build | The task test runs before the commit, then once more without the change, where it has to fail. If the gate refuses the task, Debug gets one fix attempt. A second failure parks the task and blocks its dependents. |
+| Build | The task test runs before the commit, then once more without the change, where it has to fail. When the gate refuses a task, the task gets a second attempt with the reason and the log. After a second failure it is parked: its edits move to `logs/T1-parked.patch` in the run folder and its files return to the last commit. The other tasks go on, except those that need it or share a file with it. |
 | Verify | The reviewer cites the test for AC1. The script checks the review, task commits and full suite against the current commit. |
 
 Ask for design alone to stop at `spec.md`. Ask for diagnosis alone to inspect a failure without changing code. Debug can also fix a small bug and verify the correction. Dependent changes go through planning.
@@ -188,7 +188,7 @@ A standalone result covers the selected command only. Omitting the command recor
 
 ### Upgrading to 0.9
 
-Use `.vafer/build/<run>` for Build. Standalone verification uses `.vafer/build/<run>/targeted` or `.vafer/build/<run>/full`. Old custom output locations remain untouched. Read their records before preparing a new plan. A stopped task cannot be tried a third time. If another task left unrelated edits, preserve them and reconcile the changes before continuing. Cargo runs with no executed tests are incomplete even on exit zero.
+Use `.vafer/build/<run>` for Build. Standalone verification uses `.vafer/build/<run>/targeted` or `.vafer/build/<run>/full`. Old custom output locations remain untouched. Read their records before preparing a new plan. A parked task cannot be tried a third time in the same run. Use its patch as a start for a new plan. Cargo runs with no executed tests are incomplete even on exit zero.
 
 Set `Risk: high` for sensitive tasks independently of effort. Run the gate, which logs how the test fails without the change, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
 
@@ -209,7 +209,7 @@ vafer:deep-research   plan → 8 researchers at once, each with an editor → sc
 vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator groups → 3 judges → script ranks → concept cards
 vafer:design          read the project → resolve choices → write a spec and acceptance criteria
 vafer:plan            read the code → map the files → cut the tasks → lint → one fresh reader → you approve
-vafer:build           check workspace → implement one task → test and commit → independent review for high risk → verify
+vafer:build           start → one task at a time: test first, code, gate commits → second reader for high risk → review the branch → fix once → verify
 vafer:workspace       locate checkout → check ownership and pending work → confirm scope
 vafer:review          read commit → inspect assertions and evidence → report findings
 vafer:doctor          read the run events and Git state → explain what happened
@@ -221,7 +221,9 @@ vafer:eval            prep the cells → one agent per cell, all at once → bli
 
 **Research** saves a text copy of each cited page and the wording behind each fact. A script matches numbers, dates and quotes against those copies and recomputes equations. Primary records take priority over commentary. When sources disagree, the report shows the dispute. An editor's rewrite must pass `vafer_check.py diff` to keep its numbers, quotes and citations intact.
 
-**Brainstorm** separates idea generation, refinement and judging. **Plan** defines interfaces and tests up front so that readers can identify independent tasks. A fresh reader checks plans with four or more tasks when available. **Build** resumes from its ledger and verifies the recorded commits.
+**Brainstorm** separates idea generation, refinement and judging. **Plan** defines interfaces and tests up front, because whoever builds a task sees only its own part of the plan. A fresh reader checks plans with four or more tasks when available.
+
+**Build** works the same way in both modes. The script prints a brief for each role, and the agent that writes the code also runs the gate. Up to three tasks are built by your session, and a fresh agent reviews the branch. From four tasks on a workflow gives each task its own agent. Without the Workflow tool, and in Codex, the session builds plans of any size. When the review finds something to fix, one correction with its own test follows and a new reviewer reads it. Build resumes from its ledger and verifies the recorded commits.
 
 **Eval** counts the outputs for each trial and runs an exact permutation test. For subjective comparisons, judges see the versions blind in both orders. A pair counts only when the decisions agree.
 
@@ -299,14 +301,16 @@ In the deep-research comparison, the judges found no errors in the checked facts
 | vafer:debug | failure | Current session and reproducer | 0 | depends on the failure |
 | vafer:verify | targeted, full or build | Script with test logs or Build evidence | 0 | depends on tests |
 | vafer:plan | any plan | The session writes and lints the plan; one fresh reader for four or more tasks | 0 or 1 | a few minutes |
-| vafer:build | any plan | One implementer and one gate per task, plus independent risk reviews | 2 per task + risk reviews + 2 | about 5 min per task, plus 5 and review time |
+| vafer:build | up to 3 tasks | Your session builds the tasks, a fresh agent reviews the branch | 1, plus 1 per high-risk task | about 10 min, plus 2, 3 or 10 per task at low, medium or high effort |
+| | 4 to 12 tasks | A workflow: one agent to start, one for each task and one to review the branch | tasks + 2, plus 1 per high-risk task | the same |
 | vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 1 min at low effort (measured), 2 at medium and 4 at high (guesses) |
 | | 2 arms × 8 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 33 | about 3 min at low effort with medium judges (measured: 68 s) |
 
 The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
-- A build run that is cut off resumes the same way, or from its ledger when the run id is lost.
+- In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds two. In a session only the second review adds one.
+- A build run that is cut off resumes the same way, or from its ledger when the run id is lost or the session built it.
 - A second brainstorm round can steer away from the earlier ideas (`avoid`), stay inside one theme (`focus`) or use angles of your own (`lenses`).
 
 </details>
@@ -338,12 +342,15 @@ The times and the vafer:eval agent counts are estimates for the current versions
 
 | Command | What it does |
 |---|---|
-| `lint <plan>` | Checks plan format, spec coverage and complete signatures, orders the tasks into waves and estimates agents and minutes. |
-| `start <run> <plan> <repo>` | Refuses a dirty tree, creates the run branch and skips tasks the ledger shows as passed. |
-| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. Use `--blocked T1` to record a blocked attempt. A successful replay returns the original commit. |
+| `lint <plan>` | Checks plan format, spec coverage and complete signatures. The flag `ignored-file` names a file that `.gitignore` covers, since no commit would hold it. Prints the tasks in build order, `mode` (`session` for up to three tasks, `workflow` for more) and the expected agents and minutes. |
+| `start <run> <plan> <repo>` | Refuses a dirty tree and a git without a known author, creates the run branch and skips tasks the ledger shows as passed. When a run was cut off, it goes on with the unfinished edits of the next task. `--python "py -3"` sets the launcher that the briefs print. |
+| `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
+| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
+| `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
+| `gate <run> --fix` | Tests and commits the one correction after a review with open points, as `R1`. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. A failed correction moves to `logs/R1-parked.patch`. |
 | `doctor <run>` or `finish <run>` | Inspect branch, worktrees, ignored directories, active changes and recorded events. All files stay in place. |
 | `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt. Each new package requires a fresh review of its HEAD. |
-| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
+| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `patches` names the saved edits of parked tasks and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`
 
@@ -374,7 +381,7 @@ skills/
   brainstorm/            SKILL.md · workflows/brainstorm.js
   design/                SKILL.md · references/spec.md
   plan/                  SKILL.md · references/example.md
-  build/                 SKILL.md · references/plan-format.md · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py · scripts/vafer_proof.py · scripts/vafer_card.py
+  build/                 SKILL.md · references/plan-format.md · briefs/ · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py · scripts/vafer_proof.py · scripts/vafer_card.py
   debug/                 SKILL.md
   verify/                SKILL.md · scripts/vafer_verify.py
   eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py

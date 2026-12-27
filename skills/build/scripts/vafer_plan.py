@@ -9,6 +9,7 @@ from pathlib import Path
 from vafer_delivery import ignored
 
 MAX_TASKS = 12
+SESSION_TASKS = 3  # up to here the session builds the plan itself
 MINUTES = {"low": 2, "medium": 3, "high": 10}  # per task, by its effort
 TASK_HEAD = re.compile(r"^##\s+(T\d+)\s*:\s*(.*?)\s*$")
 HEAD_FIELD = re.compile(r"^\s*\**(Goal|Suite|Spec)\**\s*:\**\s*(.*?)\s*$", re.I)
@@ -123,10 +124,16 @@ def parse(text: str):
                       "do": "\n".join(r["do"] or []).strip()})
     return head, tasks, ([cur and cur["id"]] if fence else [])  # the task holding a fence that never closed
 
-def estimate(tasks, reviews=0, final=True) -> dict:
-    """Agents: one at the start, one per task, one per high-risk task and per review still open, and the final reviewer.
-    Minutes: measured medians per effort, on top of ten for the start, the suite and the final review."""
-    return {"est_agents": 1 + len(tasks) + sum(t["risk"] == "high" for t in tasks) + reviews + bool(final),
+def build_mode(tasks) -> str:
+    """Who builds a plan with these tasks: this session, or a workflow with one agent per task."""
+    return "session" if len(tasks) <= SESSION_TASKS else "workflow"
+
+def estimate(tasks, mode, reviews=0, final=True) -> dict:
+    """Agents in both modes: one per high-risk task and per review still open, and the final reviewer. A workflow adds one
+    at the start and one per task. Minutes: measured medians per effort, on top of ten for the start, the suite and the
+    final review."""
+    builders = 1 + len(tasks) if mode == "workflow" else 0
+    return {"est_agents": builders + sum(t["risk"] == "high" for t in tasks) + reviews + bool(final),
             "est_minutes": 10 + sum(MINUTES.get(t["effort"], MINUTES["medium"]) for t in tasks)}
 
 def lint_text(text: str, spec_text: str = "") -> dict:
@@ -184,8 +191,10 @@ def lint_text(text: str, spec_text: str = "") -> dict:
     for key in criteria:
         if key not in covered:
             flag("uncovered", None, f"{key} has no covering task")
+    mode = build_mode(tasks)
     return {"ok": not flags, "goal": head.get("Goal", ""), "suite": head.get("Suite", ""), "spec": head.get("Spec", ""),
-            "criteria": criteria, "tasks": tasks, "flags": flags, **estimate(tasks, final=bool(tasks))}
+            "criteria": criteria, "tasks": tasks, "flags": flags, "mode": mode,
+            **estimate(tasks, mode, final=bool(tasks))}
 
 def fingerprint(text, spec_text):
     return hashlib.sha256(json.dumps([text, spec_text], ensure_ascii=False).encode("utf-8")).hexdigest()

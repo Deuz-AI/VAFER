@@ -36,6 +36,7 @@ class CodexSkillTests(unittest.TestCase):
             for name in ("plan", "build"):
                 text = (folder / name / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIsNone(re.search(r"--width|\bwaves?\b|re-gate|adım", text), (folder, name))
+        self.assertNotIn("estimates refer to Claude Workflow", (ADAPTERS / "plan/SKILL.md").read_text(encoding="utf-8"))
         self.assertNotIn("Waves", (ROOT / "skills/build/references/plan-format.md").read_text(encoding="utf-8"))
 
     def test_selector_prompts_address_the_expected_project_skill(self):

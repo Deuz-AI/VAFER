@@ -100,6 +100,13 @@ class PlanSkillTest(unittest.TestCase):
         self.assertLess(body.index("## Check"), body.index("## Hand off"))
         self.assertIn("Only after a yes", body)
         self.assertIn("6 görev · 8 ajan · ~28 dk", body)
+        self.assertIn("3 görev · bu oturumda, 1 inceleyici ajan · ~19 dk", body)
+
+    def test_the_example_lines_are_what_lint_prints(self):
+        block = "## T{0}: Step\nFiles: src/t{0}.py\nNeeds: none\nRun: python -m unittest tests.test_t{0}\nDo: Write it.\n"
+        for count, expected in ((6, ("workflow", 8, 28)), (3, ("session", 1, 19))):
+            result = lint("Goal: Try it.\nSuite: python -m unittest\n\n" + "\n".join(block.format(i) for i in range(1, count + 1)))
+            self.assertEqual((result["flags"], result.get("mode"), result["est_agents"], result["est_minutes"]), ([], *expected))
 
     def test_example_plans_lint_clean(self):
         plans = 0
@@ -115,7 +122,7 @@ class PlanSkillTest(unittest.TestCase):
                     self.assertEqual(result["criteria"], ["AC1", "AC2", "AC3"])
                     self.assertEqual([t["covers"] for t in result["tasks"]], [["AC1"], ["AC2"], ["AC3"]])
                     self.assertEqual(len(result["tasks"][2]["consumes"]), 2)
-                    self.assertEqual((result["est_agents"], result["est_minutes"]), (5, 26))
+                    self.assertEqual((result.get("mode"), result["est_agents"], result["est_minutes"]), ("session", 1, 26))
         self.assertGreaterEqual(plans, 1)
 
 
