@@ -15,7 +15,7 @@ import test_build as build
 
 setUpModule, tearDownModule = build.setUpModule, build.tearDownModule
 BRIEFS = build.SKILL_DIR / "briefs"
-MAX_BRIEF_WORDS = 400
+MAX_BRIEF_WORDS = 440
 SPEC = """# Greeting
 
 ## Acceptance

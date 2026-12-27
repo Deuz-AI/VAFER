@@ -2,22 +2,28 @@
 from __future__ import annotations
 
 from pathlib import Path
-import json
 import os
 import shutil
 
-from vafer_delivery import changed, few, git, git_run, ignored, payload, record, tidy
+from vafer_delivery import changed, few, git, git_run, ignored, payload, tidy
+from vafer_lock import Refuse, await_index, git_file
 from vafer_plan import read_text
-from vafer_proof import check, on_disk, park, put, unstage
-from vafer_run import Refuse, branch_of, check_ready, current_inputs, ledger, load, task_groups
+from vafer_proof import check, move_branch, on_disk, park, put, unstage
+from vafer_run import announce, branch_of, check_ready, checkout, current_inputs, forget, keep, ledger, load, task_groups
 from vafer_verify import TAIL, patient, run_cmd, test_result
 
 
 def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason="", message=None):
     check_message(message, blocked)
+    seen = ledger(run)
+    with checkout(run, timeout):
+        return gate_task(run, list(ids or blocked), timeout, blocked, reason, message, seen)
+
+
+def gate_task(run, ids, timeout, blocked, reason, message, seen):
+    """seen is the ledger as it was before this command waited for the checkout."""
     state = load(run)
     tasks = {t["id"]: t for t in state["tasks"]}
-    ids = list(ids or blocked)
     unknown = [i for i in ids if i not in tasks]
     if unknown or not ids:
         raise Refuse(f"unknown task ids: {', '.join(unknown) or '(none given)'}")
@@ -28,13 +34,21 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason="", message=
     if reason and not blocked:
         raise Refuse("--reason belongs to --blocked")
     tid, history, groups = ids[0], ledger(run), task_groups(run, state)
+    if late := made_meanwhile(tid, seen, history):
+        return answer(run, state, tasks[tid], late)
     if tid in groups["done"]:
         if changed(state["repo"]):
             raise Refuse("completed task has new edits")
-        return answer(state, tasks[tid], history[tid][-1])
+        return answer(run, state, tasks[tid], history[tid][-1])
     check_ready(run, state, tasks[tid], groups, history)
-    return answer(state, tasks[tid], attempt(run, state, {**tasks[tid], "message": message}, timeout,
-                                             blocked_reason(reason) if blocked else "", last=tid in groups["failed"]))
+    return answer(run, state, tasks[tid], attempt(run, state, {**tasks[tid], "message": message}, timeout,
+                                                  blocked_reason(reason) if blocked else "", last=tid in groups["failed"]))
+
+
+def made_meanwhile(tid, seen, history):
+    """The last entry of this task when there are more than before the wait: another gate made the attempt."""
+    entries = history.get(tid, [])
+    return entries[-1] if len(entries) > len(seen.get(tid, [])) else None
 
 
 def check_message(message, blocked):
@@ -46,29 +60,35 @@ def blocked_reason(reason) -> str:
     return ": ".join(filter(None, ["implementer blocked", " ".join(reason.split())]))
 
 
-def answer(state, task, entry):
-    """What gate prints for one recorded attempt."""
+def answer(run, state, task, entry):
+    """What gate prints for one recorded attempt, whether it has just been made or not."""
     ids, good = [task["id"]], entry["status"] != "fail"
-    return (0 if good else 1), {"ok": good, "results": [{k: v for k, v in entry.items() if k != "left"}],
+    log, patch = (run / "logs" / f"{task['id']}{suffix}" for suffix in (".log", "-parked.patch"))
+    more = {"log": str(log)} if log.is_file() else {}
+    if not good:
+        more.update({"patch": str(patch)} if patch.is_file() else {})
+        more["tail"] = "\n".join(read_text(log).splitlines()[-TAIL:]) if more.get("log") else ""
+    return (0 if good else 1), {"ok": good, "results": [{**{k: v for k, v in entry.items() if k != "left"}, **more}],
                                 "failed": [] if good else ids, "passed": ids if entry["status"] == "pass" else [],
                                 "left": few(entry.get("left", [])),
                                 "stray": sorted(set(changed(state["repo"])) - set(task["files"]))}
 
 
-def keep(run, state, entry):
-    """Write one attempt into the ledger."""
-    with open(run / "ledger.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    record(run, state, "gate", entry["result"], entry["task"])
-
-
 def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
-    """Make and record one attempt. blocked is the reason when nothing can be tested, more what else the ledger keeps.
+    """Make one attempt and return its ledger entry. blocked is the reason when nothing can be tested, more what else the ledger keeps.
     When the last attempt fails, the task's edits move into a patch before the ledger says so: a gate killed in between
     can simply run again."""
     log = run / "logs" / f"{task['id']}.log"
     commit = proof = None
     left = []  # what the commands of this attempt left behind; it is moved out of the tree at once
+    await_index(state["repo"])
+
+    def entry(good, commit=None, reason="", proof=None):
+        return {"task": task["id"], "status": "pass" if good else "fail",
+                "result": outcome if good or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": task["run"],
+                "exit": code, "seconds": seconds, "fingerprint": state["fingerprint"],
+                **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {}),
+                **({"left": sorted(set(left))} if left else {}), **(more or {})}
     if blocked:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("Implementer blocked. No test or commit attempted.\n", encoding="utf-8")
@@ -80,21 +100,22 @@ def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
         outcome = test_result(log, code)
         reason = ("no tests discovered" if outcome == "INCOMPLETE" else "timeout" if code is None else f"exit {code}")
         if outcome == "PASS":
-            commit, reason, proof = prove_and_commit(run, state, task, timeout, log, before, seconds, left)
-    patch = ""
+            try:
+                commit, reason, proof = prove_and_commit(run, state, task, timeout, log, before, seconds, left,
+                                                         lambda proof: entry(True, proof=proof))
+            except Exception:
+                if git(state["repo"], "rev-parse", "HEAD") == before[0]:  # otherwise the next command looks at the commit
+                    forget(run)
+                raise
     if last and not commit:
+        await_index(state["repo"])  # a lock costs no attempt, and the edits stay for the next try
         try:
-            patch = park(state["repo"], run, task)
+            park(state["repo"], run, task)
         except (OSError, ValueError, LookupError) as exc:
             reason += f"; its edits could not be moved aside: {exc}"
-    entry = {"task": task["id"], "status": "pass" if commit else "fail",
-             "result": outcome if commit or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": task["run"],
-             "exit": code, "seconds": seconds, "fingerprint": state["fingerprint"],
-             **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {}),
-             **({"left": sorted(set(left))} if left else {}), **(more or {})}
-    keep(run, state, entry)
-    return {**entry, "log": str(log), **({"patch": patch} if patch else {}),
-            **({} if commit else {"tail": "\n".join(read_text(log).splitlines()[-TAIL:])})}
+    made = entry(bool(commit), commit, reason, proof)
+    keep(run, state, made)
+    return made
 
 
 def snapshot(state, task):
@@ -104,8 +125,9 @@ def snapshot(state, task):
     return payload(repo, task["files"], changed(repo), git(repo, "rev-parse", "HEAD"))
 
 
-def prove_and_commit(run, state, task, timeout, log, before, seconds, left):
-    """After a test that passed. Returns (commit, reason, proof); there is a reason when there is no commit."""
+def prove_and_commit(run, state, task, timeout, log, before, seconds, left, entry):
+    """After a test that passed. Returns (commit, reason, proof); there is a reason when there is no commit.
+    entry makes the ledger entry of a pass from its proof."""
     repo = state["repo"]
     if before != snapshot(state, task):
         raise Refuse("task files or HEAD changed during test")
@@ -120,18 +142,24 @@ def prove_and_commit(run, state, task, timeout, log, before, seconds, left):
         return None, "the Run line passed but no declared file changed", None
     if proof["result"] == "vacuous":
         return None, proof["reason"], proof
-    return *commit_task(run, state, task, timeout, log, before, left), proof
+    return *commit_task(run, state, task, timeout, log, before, left, lambda: entry(proof)), proof
 
 
-def commit_task(run, state, task, timeout, log, before, left):
+def commit_task(run, state, task, timeout, log, before, left, entry):
     """Commit the task's changed files. Returns (commit, reason), one of them None. A hook may rewrite them once, as a
     formatter does: then the test has to pass on what the hook wrote. Until it has, the branch stays where it was and the
     edits stay in the tree, so a gate killed in between can simply run again. What a hook rewrites without a change to the
     commit gets its tested version back, and a new file of its own is moved aside."""
     repo, names, head = state["repo"], list(dict.fromkeys(task["files"])), before[0]
+    message = task.get("message") or f"{task['id']}: {task['title']}"
+
+    def ready(tree):
+        if before != snapshot(state, task):
+            raise Refuse("task files or HEAD changed between the test and the commit")
+        announce(run, state, entry(), names, head, tree, message)
     for last in (False, True):
         now, tested = set(changed(repo)), {name: on_disk(Path(repo, name)) for name in names}
-        made, reason = commit_files(repo, [f for f in names if f in now], task.get("message") or f"{task['id']}: {task['title']}", log)
+        made, reason = commit_files(repo, [f for f in names if f in now], message, log, ready)
         foreign = not made and set(changed(repo)) - set(names)  # a hook that refuses over a file of its own is no formatter
         own = made and not set(filter(None, git(repo, "diff", "--name-only", "--no-renames", "-z", head, made).split("\0"))) - set(names)
         try:
@@ -160,7 +188,9 @@ def commit_task(run, state, task, timeout, log, before, left):
             return None, "the test does not pass on the files as a commit hook rewrote them: " + ("timeout" if code is None else f"exit {code}")
         if rewritten != snapshot(state, task):
             raise Refuse("task files or HEAD changed during test")
+        before = rewritten
         if made:
+            announce(run, state, entry(), names, head, git(repo, "rev-parse", made + "^{tree}"), message)
             move_branch(repo, head, made, names)
             return made, None
 
@@ -173,24 +203,26 @@ def put_tested(repo, tested):
             patient(lambda: put(root, root / name, version))
 
 
-def move_branch(repo, old, new, names):
-    """Move the branch between two commits that differ in these files alone, and their index entries with it.
-    The files on disk stay as they are."""
-    git(repo, "update-ref", "-m", "vafer gate", "HEAD", new, old)
-    unstage(repo, names)
-
-
-def commit_files(repo, files, message, log):
+def commit_files(repo, files, message, log, ready=None):
     """Commit exactly these files. Returns (commit, reason): both when a hook changed what was tested, otherwise one of
-    them is None. Without a commit the index is again what it was before, so a refusing hook leaves nothing staged."""
-    head, index, tested = git(repo, "rev-parse", "HEAD"), Path(repo, git(repo, "rev-parse", "--git-path", "index")), None
+    them is None. Without a commit the index is again what it was before, so a refusing hook leaves nothing staged.
+    ready gets the tree that is about to be committed and may refuse it."""
+    await_index(repo)
+    head, index, tested = git(repo, "rev-parse", "HEAD"), git_file(repo, "index"), None
     kept = index.with_name("index.vafer")
     shutil.copy2(index, kept)  # with its time, by which git tells which files it has to read again
     try:
-        steps = [git_run(repo, "add", "--", *files)]
+        unstage(repo, files)  # git add refuses the name of a file whose deletion is staged already
+        now = set(changed(repo))
+        if not (files := [name for name in files if name in now]):
+            return None, "no declared file differs from HEAD"
+        exact = [":(literal)" + name for name in files]  # a setting for all of git would reach the user's hooks too
+        steps = [git_run(repo, "add", "--", *exact)]
         if not steps[0].returncode:
             tested = git(repo, "write-tree")
-            steps.append(git_run(repo, "commit", "-q", "--only", "-m", message, "--", *files))
+            if ready:
+                ready(tested)
+            steps.append(git_run(repo, "commit", "-q", "--only", "-m", message, "--", *exact))
     finally:
         if git(repo, "rev-parse", "HEAD") == head:
             patient(lambda: os.replace(kept, index))
@@ -199,6 +231,8 @@ def commit_files(repo, files, message, log):
     with open(log, "ab") as fh:
         fh.write(b"".join(p.stdout + p.stderr for p in steps))
     if any(p.returncode for p in steps):
+        if b"index.lock" in steps[-1].stderr:  # another git process came first
+            raise Refuse(f"git could not lock its index, see {log}; run this command again")
         return None, "git add or commit failed; see the log"
     same = git(repo, "rev-parse", "HEAD^{tree}") == tested
     return git(repo, "rev-parse", "HEAD"), None if same else "commit hook changed tested files; inspect HEAD before retry"

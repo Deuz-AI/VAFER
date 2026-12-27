@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 """vafer_build: lint a build plan, gate each task on its own test command, and report from the ledger and git.
 
+start, gate and package hold the checkout alone. Another one waits for its end, at most as long as its own --timeout and in
+start ten minutes, then it refuses. The other commands take no lock, and say so when they find it held.
 Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 refused or bad input
 (then the object is {"ok": false, "error": "..."}).
   lint <plan.md>  -> {ok, goal, suite, spec, tasks, flags, mode, est_agents, est_minutes}; exit 1 on flags.
@@ -21,6 +23,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       the shorter brief that judges it.
   gate <run> --tasks T1 [--message "..."] [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
       -> {ok, results, passed, failed, stray, left}. --blocked records a failed attempt without a test.
+      A gate that had to wait for another one and finds a new entry for its task prints that entry and runs nothing.
+      While another git process holds the index, it waits five seconds and refuses then, without an attempt.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
       files as "<id>: <title>", or with the text after --message. A declared file that git ignores is a fail.
       Before the commit it runs the test again with the work files put back to HEAD
@@ -48,8 +52,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
       range or a HEAD that does not descend from base. A failed suite still exits 0; status reports it.
   doctor <run> / finish <run>  -> read-only inventory of files, worktrees and events. branch is the one checked
-      out now, run_branch that of the run and from the one start left, null when unknown. Like status they report files an
-      interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
+      out now, run_branch that of the run and from the one start left, null when unknown. Like status they report as
+      running that a gate, package or start is at work, and as interrupted what a killed one left behind: {marker, task,
+      files, next}. start, gate and package put its files back and give a commit it made its ledger entry.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
       declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, card}; to_fix: findings of severity high or
       medium, criteria and tests judged met false and a failed suite, 0 once the correction was used or while a task
@@ -71,15 +76,18 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_brief import cmd_brief
 from vafer_card import render
-from vafer_delivery import DIFF, changed, few, git, git_run, inspect_run, interrupted, pending_reviews, record, tidy
+from vafer_delivery import DIFF, at_work, changed, few, git, git_run, inspect_run, pending_reviews, record, tidy
 from vafer_fix import cmd_fix, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
+from vafer_lock import Refuse, alone
 from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, read_text
 from vafer_proof import restore
-from vafer_run import (Refuse, branch_of, current_inputs, is_ancestor, ledger, left_behind, load, next_task, patches, proofs,
+from vafer_run import (branch_of, checkout, current_inputs, is_ancestor, ledger, left_behind, load, next_task, patches, proofs,
                        task_groups, unrecorded)
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 from vafer_workspace import FIX, check_fresh_build, output_dir, pending_inputs, prepare_output
+
+START_WAIT = 600  # seconds for another command to end; gate and package have --timeout
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
@@ -95,9 +103,24 @@ def cmd_lint(plan: Path, repo=None):
     result = lint_file(plan, repo)
     return (0 if result["ok"] else 1), result
 
+def launcher(text) -> str:
+    """How the briefs print the launcher of Python. A path, alone or before options, gets forward slashes and only for a
+    space quotes: PowerShell does not run a quoted path. A name such as py -3 stays as it is."""
+    words = (text or "").split()
+    for count in dict.fromkeys((len(words), 1)):
+        path = " ".join(words[:count])
+        if re.search(r"[\\/]", path) and Path(path).is_file():
+            path = Path(path).absolute().as_posix()
+            return " ".join([f'"{path}"' if " " in path else path, *words[count:]])
+    return " ".join(words)
+
 def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     repo = repo.resolve()
     run = output_dir(repo, run)
+    with alone(repo, START_WAIT):
+        return start(run, plan, repo, python)
+
+def start(run, plan, repo, python):
     restore(repo, run)
     code, result = cmd_lint(plan, repo)
     if code:
@@ -133,12 +156,9 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     created_run = not run.exists()
     prepare_output(run, tasks=result["tasks"])
     manifest = read_record(SCRIPTS.parents[2] / ".claude-plugin/plugin.json")
-    python = " ".join((python or "").split())
-    if " " in python and Path(python).is_file():
-        python = f'"{python}"'  # a path, not a launcher with an option such as py -3
     state = {"version": manifest.get("version", "unknown"),
              "repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "from": left_branch, "base": base, "goal": result["goal"],
-             "python": python or (old or {}).get("python") or "python",
+             "python": launcher(python or (old or {}).get("python")) or "python",
              **{k: result[k] for k in ("spec", "criteria", "fingerprint", "suite", "tasks")}}
     groups = task_groups(run, state)
     done, parked = groups["done"], groups["parked"]
@@ -155,6 +175,10 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
                **estimate(left, result["mode"], len(pending), final=(left or done) and not verified)}
 
 def cmd_package(run: Path, timeout: int):
+    with checkout(run, timeout):
+        return package(run, timeout)
+
+def package(run, timeout):
     state = load(run)
     repo, base = state["repo"], state["base"]
     head = git(repo, "rev-parse", "HEAD")
@@ -208,8 +232,9 @@ def cmd_status(run: Path):
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
     verdict["pending_reviews"] = pending
-    if cut := interrupted(run):
-        verdict["reasons"].append(f"a gate was interrupted, {cut['marker']} names files to put back: {cut['next']}")
+    busy, cut, trouble = at_work(repo, run)
+    if trouble:
+        verdict["reasons"].append(trouble)
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
     history = ledger(run)
@@ -234,7 +259,7 @@ def cmd_status(run: Path):
     report = {**verdict, "line": line, "to_fix": len(points), "proof": proof, **groups, "patches": patches(run, state, saved),
         "unrecorded": unrecorded(state, history), "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
-        "declined": declined, "interrupted": cut, "left": {tid: few(names) for tid, names in left.items()}, "card": str(run / "card.md")}
+        "declined": declined, "running": busy, "interrupted": cut, "left": {tid: few(names) for tid, names in left.items()}, "card": str(run / "card.md")}
     prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the card yet
     texts = criterion_texts(read_text(state["spec"]) if Path(state.get("spec") or "").is_file() else "")
     card = render(state, report, texts, review, history, len(testable))

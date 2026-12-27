@@ -16,7 +16,7 @@ HEAD_FIELD = re.compile(r"^\s*\**(Goal|Suite|Spec)\**\s*:\**\s*(.*?)\s*$", re.I)
 TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Proof|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
 CRITERION = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+|\d+\.\s+)?(?:\[[ xX]\]\s+)?[*`]*(AC\d+)\b[*`]*\s*[:.\-–—]?[*`]*\s*(.*)$", re.I)
 PLACEHOLDER = re.compile(r"\b(?:TBD|TODO)\b|(?i:as appropriate)")
-BAD_PATH = re.compile(r"^(?:[A-Za-z]:|[/\\~])|[*?\[]|/$")
+BAD_PATH = re.compile(r"^(?:[A-Za-z]:|[/\\~])|[*?]|/$")
 EXEMPT = re.compile(r"exempt\s*:\s*(.*\w.*)", re.I)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
@@ -181,7 +181,7 @@ def lint_text(text: str, spec_text: str = "") -> dict:
             flag("placeholder", tid, "TBD, TODO or 'as appropriate' left in the task")
         for p in t["files"]:
             if BAD_PATH.search(p) or ".." in p.split("/"):
-                flag("bad-path", tid, f"{p}: use a file path relative to the repo, no wildcards")
+                flag("bad-path", tid, f"{p}: use a file path relative to the repo, without * and ?")
         if t["risk"] not in ("normal", "high"):
             flag("bad-risk", tid, "Risk must be normal or high")
         if t["proof"] is not None and not exempt_reason(t["proof"]):

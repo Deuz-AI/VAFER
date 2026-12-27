@@ -64,8 +64,8 @@ def output_names(scope=None, tasks=()):
     else:
         names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
                   "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
-                  "card.md", "removed.json", "removed.json.tmp", "parked.index", "parked.index.lock", "logs/suite.log",
-                  "logs/suite-left/"]
+                  "card.md", "removed.json", "removed.json.tmp", "pending.json", "pending.json.tmp",
+                  "parked.index", "parked.index.lock", "logs/suite.log", "logs/suite-left/"]
         gate = ".log", "-removed.log", "-emptied.log", "-parked.patch", "-left/"
         for tid in dict.fromkeys(task["id"] for task in tasks if task["id"] != FIX):
             names += [f"logs/{tid}{suffix}" for suffix in (*gate, "-debug.md", "-review.json", "-red.log")]

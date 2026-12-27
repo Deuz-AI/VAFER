@@ -5,9 +5,10 @@ from pathlib import Path
 import re
 
 from vafer_delivery import DIFF, changed, declared, git, has_text
-from vafer_gate import answer, attempt, blocked_reason, check_message, keep
+from vafer_gate import answer, attempt, blocked_reason, check_message, made_meanwhile
+from vafer_lock import Refuse
 from vafer_plan import criterion_texts, norm_path, read_text
-from vafer_run import Refuse, correction, is_ancestor, ledger, load, task_groups
+from vafer_run import checkout, correction, is_ancestor, keep, ledger, load, task_groups
 from vafer_verify import judged, on_commit_alone, read_record, review_state, suite_state
 from vafer_workspace import FIX, prepare_output
 
@@ -113,14 +114,23 @@ def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason="", mess
     if exempt is not None and (blocked or not re.search(r"\w", exempt)):
         raise Refuse("--exempt needs a reason, and a correction to commit")
     check_message(message, blocked)
+    seen = ledger(run)
+    with checkout(run, timeout):
+        return gate_fix(run, timeout, exempt, blocked, reason, message, seen)
+
+
+def gate_fix(run, timeout, exempt, blocked, reason, message, seen):
+    """seen is the ledger as it was before this command waited for the checkout."""
     state = load(run)
     history, task = ledger(run), {"id": FIX, "title": TITLE, "files": declared(state), "message": message}
+    if late := made_meanwhile(FIX, seen, history):
+        return answer(run, state, task, late)
     if used := history.get(FIX):
         entry = used[-1]
         if changed(state["repo"]) or not (blocked if entry["status"] == "fail" else entry["status"] == "rejected"
                                           or correction(state, history)):
             raise Refuse(f"the one correction of this run was used, it ended with {entry['status']}")
-        return answer(state, task, entry)
+        return answer(run, state, task, entry)
     points, head = to_solve(run, state), git(state["repo"], "rev-parse", "HEAD")
     prepare_output(run, tasks=[task])  # a run started by an older version does not ignore the new records yet
     more, why = {"head": head, "points": points}, blocked_reason(reason) if blocked else ""
@@ -132,7 +142,7 @@ def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason="", mess
             entry = {"task": FIX, "status": "rejected", "result": "REJECTED", "commit": None, "cmd": "", "exit": None, "seconds": 0,
                      "fingerprint": state["fingerprint"], "reason": f"every point was rejected in logs/{FIX}-notes.md", **more}
             keep(run, state, entry)
-            return answer(state, task, entry)
+            return answer(run, state, task, entry)
         else:
             raise Refuse(f"no file changed, and logs/{FIX}-notes.md does not say why")
     suite = read_record(run / "suite.json")
@@ -145,4 +155,4 @@ def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason="", mess
     elif failed:
         task["known"] = {"result": "proven", "reason": f"the suite failed at {head[:7]}",
                          "exit": suite.get("exit"), "seconds": suite.get("seconds")}
-    return answer(state, task, attempt(run, state, task, timeout, why, last=True, more=more))
+    return answer(run, state, task, attempt(run, state, task, timeout, why, last=True, more=more))

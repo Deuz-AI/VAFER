@@ -1,19 +1,16 @@
 """The state of a Build run, read from run.json, the ledger and git. Used by every command."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
-import json
 import re
 
-from vafer_delivery import git, git_run, pending_reviews
+from vafer_delivery import PENDING, append, git, git_run, pending_reviews, read_lines, record, write_whole
+from vafer_lock import Refuse, alone, await_index
 from vafer_plan import fingerprint, read_text
-from vafer_proof import proof_report, restore
-from vafer_verify import read_record
-from vafer_workspace import FIX, output_dir
-
-
-class Refuse(Exception):
-    """A refusal or bad input: exit 2 with {"ok": false, "error": ...}."""
+from vafer_proof import move_branch, proof_report, restore
+from vafer_verify import patient, read_record
+from vafer_workspace import FIX, output_dir, prepare_output
 
 
 def is_ancestor(repo, commit, head="HEAD") -> bool:
@@ -40,7 +37,16 @@ def current_inputs(state):
         return False
 
 
+@contextmanager
+def checkout(run, seconds):
+    """Hold the checkout of this run alone, waiting for another command at most this long."""
+    repo = read_record(run / "run.json").get("repo")
+    with alone(repo if isinstance(repo, str) else load(run, reporting=True)["repo"], seconds):
+        yield
+
+
 def load(run: Path, *, reporting=False) -> dict:
+    """The record of a run. Unless the caller only reports, what a killed gate left behind is finished first."""
     if not (run / "run.json").is_file():
         raise Refuse(f"{run / 'run.json'} missing; run start first")
     state = read_record(run / "run.json")
@@ -51,6 +57,8 @@ def load(run: Path, *, reporting=False) -> dict:
         restore(state["repo"], run)
     if branch_of(state["repo"]) != state["branch"]:
         raise Refuse(f"HEAD is not on {state['branch']}; switch back to it first")
+    if not reporting:
+        settle(run, state)
     if not reporting and not current_inputs(state):
         raise Refuse("plan or spec changed or unverified, start a new run")
     return state
@@ -58,15 +66,52 @@ def load(run: Path, *, reporting=False) -> dict:
 
 def ledger(run: Path) -> dict:
     """Ledger entries per task, oldest first; a torn line is skipped."""
-    by, path = {}, run / "ledger.jsonl"
-    for line in read_text(path).splitlines() if path.is_file() else []:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and isinstance(entry.get("task"), str):
+    by = {}
+    for entry in read_lines(run / "ledger.jsonl")[0]:
+        if isinstance(entry.get("task"), str):
             by.setdefault(entry["task"], []).append(entry)
     return by
+
+
+def keep(run, state, entry):
+    """Write one attempt into the ledger. From then on nothing is pending."""
+    append(run / "ledger.jsonl", entry)
+    forget(run)
+    record(run, state, "gate", entry["result"], entry["task"])
+
+
+def forget(run):
+    patient(lambda: (run / PENDING).unlink(missing_ok=True))
+
+
+def announce(run, state, entry, files, head, tree, message):
+    """Write down the entry of a commit that is about to be made on head, for a gate that dies before its ledger line.
+    files are all that the task may change."""
+    prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the record yet
+    write_whole(run / PENDING, {"task": entry["task"], "head": head, "tree": tree, "message": message,
+                                "files": files, "entry": entry})
+
+
+def settle(run, state):
+    """Finish what a gate announced and did not record. The commit it made gets its entry. One that a hook rewrote is
+    taken back, for nothing has tested it, and its files stay on disk. Whatever else HEAD is stays as it is."""
+    if not (run / PENDING).exists():
+        return
+    repo, found = state["repo"], read_record(run / PENDING)
+    await_index(repo)  # the git process of a killed gate can still be about to commit
+    parents, tree, message = git(repo, "log", "-1", "--no-show-signature", "--no-color", "--encoding=UTF-8", "--format=%P%n%T%n%B",
+                                 raw=True).decode("utf-8", "replace").split("\n", 2)
+    entry, files, head = found.get("entry"), found.get("files"), git(repo, "rev-parse", "HEAD")
+    if parents == found.get("head") and isinstance(entry, dict) and isinstance(files, list):
+        if tree == found.get("tree"):
+            if all(old.get("commit") != head for old in ledger(run).get(entry["task"], [])):
+                keep(run, state, {**entry, "commit": head})
+        elif (message.strip() == str(found.get("message")).strip()
+              and set(filter(None, git(repo, "diff", "--name-only", "--no-renames", "-z", parents, head).split("\0"))) <= set(files)):
+            move_branch(repo, head, parents, files)
+            record(run, state, "restore", "ready", entry["task"],
+                   reason=f"took back {head[:7]} of an interrupted gate: a commit hook had changed the tested files")
+    forget(run)
 
 
 def passed(state, task, entry):

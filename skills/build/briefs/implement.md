@@ -27,11 +27,11 @@ Test command, run from the working tree: {{run_line}}
 
 ## Finish
 
-When the test command passes, run the gate once, from the working tree:
+Read the result of your own test run first, then start the gate in a command of its own. When it passed, run once, from the working tree:
 
     {{gate}}
 
-It runs your test, runs it again without your change and commits your files. That can take several minutes. Give your shell tool its longest timeout, or run it in the background and wait.
+It runs your test, runs it again without your change and commits your files. That can take minutes. Give your shell tool its longest timeout, or wait for it in the background. When your shell gave up on a gate that may still be running, start the same command again: it waits for the first one and returns its result.
 
 When `git log` shows that commit messages here follow a fixed form, add `--message "<message in that form>"`. Write sentences and messages without double quotes, backticks and dollar signs: a shell acts on those.
 

@@ -14,11 +14,11 @@ Before the first task:
 
 Each task starts with `## T<n>: <title>`, which becomes the commit message. Field lines follow, with `Do:` last:
 
-- `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No wildcards, folders, absolute paths or `..`. Other edits stop the gate.
+- `Files:` every file the task creates, edits or deletes, comma-separated, relative to the repo root. No folders, absolute paths, `..`, `*`, `?`, comma or semicolon in a name. Brackets are fine: `app/[slug]/page.tsx`. Other edits stop the gate.
 - `Needs:` earlier task ids this task builds on, or `none`.
-- `Consumes:` names (functions, files, settings) this task uses from a task in its Needs chain. Optional.
+- `Consumes:` names (functions, files, settings) it uses from its Needs chain. Optional.
 - `Produces:` names later tasks may consume. Separate signatures with commas or semicolons.
-- `Covers:` criterion IDs, e.g. `AC1, AC2`. Each spec ID needs at least one task. Omit for unnumbered specs.
+- `Covers:` criterion IDs, e.g. `AC1, AC2`. Each spec ID needs a task. Omit for unnumbered specs.
 - `Run:` one targeted test command from the repo root, portable between cmd.exe and sh.
 - `Proof:` only `exempt: <reason>`, for a refactor or docs edit. Otherwise the gate reruns `Run:` without the change and refuses a pass. The reviewer sees the reason.
 - `Risk:` `normal` (default) or `high` for an independent task review.
@@ -29,7 +29,7 @@ Each task starts with `## T<n>: <title>`, which becomes the commit message. Fiel
 
 Unique ids; Files, Run and Do present; code fences closed; Needs name only earlier tasks; every Consumes is produced by a task in the Needs chain; no TBD, TODO or "as appropriate"; no file git ignores; at most 12 tasks.
 
-Tasks are built one by one in plan order, up to three in the session, more as a workflow. Declare shared state in Needs.
+Tasks are built in plan order, up to three in the session, more as a workflow. Declare shared state in Needs.
 
 ## Example
 

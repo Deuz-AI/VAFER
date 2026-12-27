@@ -9,11 +9,47 @@ import os
 import re
 import subprocess
 
-from vafer_verify import read_record, set_aside
+from vafer_lock import RUNNING, running
+from vafer_verify import patient, read_record, set_aside
 from vafer_workspace import prepare_output
 
 MARKER = "removed.json"  # there while a rerun without the change has project files swapped out
+PENDING = "pending.json"  # there from just before a commit until the ledger has its entry
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")  # whatever the repo config
+
+
+def append(path, entry):
+    """Add one JSON line, on a line of its own also when the last one was cut off."""
+    with path.open("a+b") as fh:
+        torn = fh.seek(0, os.SEEK_END) and (fh.seek(-1, os.SEEK_END), fh.read(1))[1] != b"\n"
+        fh.write((b"\n" if torn else b"") + json.dumps(entry, ensure_ascii=False).encode("utf-8") + b"\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def read_lines(path):
+    """The entries of such a file, oldest first, and how many lines cannot be read. Only a line feed ends a line here."""
+    entries, bad = [], 0
+    for line in path.read_bytes().decode("utf-8", "replace").split("\n") if path.is_file() else []:
+        try:
+            entry = json.loads(line) if line.strip() else None
+        except ValueError:
+            entry = line
+        if isinstance(entry, dict):
+            entries.append(entry)
+        elif line.strip():
+            bad += 1
+    return entries, bad
+
+
+def write_whole(path, value):
+    """Write a JSON record that is on disk either completely or not at all."""
+    draft = path.with_name(path.name + ".tmp")
+    with draft.open("w", encoding="utf-8") as fh:
+        json.dump(value, fh, ensure_ascii=False, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())
+    patient(lambda: os.replace(draft, path))
 
 
 def record(run, state, action, result, task=None, actor=None, created=False,
@@ -23,8 +59,7 @@ def record(run, state, action, result, task=None, actor=None, created=False,
                  actor=actor or "vafer:build", repo=state["repo"], path=str(run.resolve()),
                  base=state["base"], branch=state["branch"], workspace="in-place", created=created,
                  reason=reason, version=state.get("version", "unknown"))
-    with (run / "events.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+    append(run / "events.jsonl", event)
 
 
 def has_text(path):
@@ -80,7 +115,8 @@ def changed(repo, allowed=()) -> list:
 
 def changes(repo, allowed=()) -> list:
     """The same as (git's two letters, path); "??" stands for an untracked file."""
-    check = git_run(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    # without the lock that git takes to refresh its index: a reader must not get in the way of a gate that commits
+    check = git_run(repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
     if check.returncode:
         raise ValueError("git status failed, working tree state unknown")
     raw = check.stdout.decode("utf-8", "replace")
@@ -133,16 +169,29 @@ def project_file(root, name):
 
 
 def interrupted(run):
-    """What a killed rerun left behind, for commands that only report."""
-    path = (run / MARKER).resolve()
-    if not path.exists():
-        return None
-    try:
-        marker = json.loads(path.read_text(encoding="utf-8-sig"))
-        found = {"task": marker["task"], "files": list(marker["work"])}
-    except (OSError, ValueError, KeyError, TypeError):
-        found = {"task": None, "files": []}
-    return {"marker": str(path), **found, "next": "run start, gate or package to put the task's files back"}
+    """What a killed gate left behind, for commands that only report."""
+    for name, todo in ((MARKER, "put the task's files back"), (PENDING, "finish its record")):
+        path = (run / name).resolve()
+        if not path.exists():
+            continue
+        try:
+            marker = json.loads(path.read_text(encoding="utf-8-sig"))
+            found = {"task": marker["task"], "files": list(marker["work"]) if name == MARKER else []}
+        except (OSError, ValueError, KeyError, TypeError):
+            found = {"task": None, "files": []}
+        return {"marker": str(path), **found, "next": f"run start, gate or package to {todo}"}
+    return None
+
+
+def at_work(repo, run):
+    """What a command that only reads has to say about the gate: (a sentence while one runs, what a killed one left
+    behind, the sentence on either or ""). A running gate has the same files as a killed one."""
+    cut = interrupted(run)
+    if running(repo):
+        busy = f"{RUNNING}: wait until it has ended, then run this command again"
+        return busy, None, busy
+    cut = cut and interrupted(run)  # one that has ended in the meantime has cleared up
+    return None, cut, f"a gate was interrupted, see {cut['marker']}: {cut['next']}" if cut else ""
 
 
 def payload(repo, files, dirty, head):
@@ -176,16 +225,8 @@ def inspect_run(run):
     def look(*args):
         return git(repo, "--no-optional-locks", *args, raw=True).decode("utf-8", "replace")
 
-    events, malformed = [], 0
-    path = run / "events.jsonl"
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else ():
-        try:
-            event = json.loads(line)
-            if not isinstance(event, dict):
-                raise ValueError
-            events.append(event)
-        except ValueError:
-            malformed += 1
+    events, malformed = read_lines(run / "events.jsonl")
+    busy, cut, _ = at_work(repo, run)
     status = look("status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal").split("\0")
     return 0, dict(ok=True, workspace="in-place", branch=look("branch", "--show-current").strip(),
                    **{"from": state.get("from")}, run_branch=state.get("branch"),
@@ -195,4 +236,4 @@ def inspect_run(run):
                    worktrees=[x[9:] for x in look("worktree", "list", "--porcelain", "-z").split("\0")
                               if x.startswith("worktree ")], events=events, unreadable=malformed,
                    origin="recorded" if events else "unknown", disposition="keep",
-                   interrupted=interrupted(run))
+                   running=busy, interrupted=cut)

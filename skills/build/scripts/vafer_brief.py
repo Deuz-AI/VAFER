@@ -4,10 +4,11 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from vafer_delivery import changed, declared, few, git, has_text, interrupted, record
+from vafer_delivery import at_work, changed, declared, few, git, has_text, record
 from vafer_fix import TITLE, edited, notes, to_solve
+from vafer_lock import Refuse
 from vafer_plan import criterion_texts, read_text
-from vafer_run import Refuse, check_ready, command, correction, current_inputs, ledger, left_behind, load, proofs, task_groups
+from vafer_run import check_ready, command, correction, current_inputs, ledger, left_behind, load, proofs, task_groups
 from vafer_workspace import FIX, output_dir, prepare_output
 
 BRIEFS = Path(__file__).resolve().parents[1] / "briefs"
@@ -102,8 +103,8 @@ def cmd_brief(run: Path, role: str, task=None) -> str:
     if role not in ROLES:
         raise Refuse(f"unknown role {role}: use {', '.join(ROLES)}")
     state = load(run, reporting=True)
-    if cut := interrupted(run):
-        raise Refuse(f"a gate was interrupted, {cut['marker']} names files to put back: {cut['next']}")
+    if trouble := at_work(state["repo"], run)[2]:
+        raise Refuse(trouble)
     if not current_inputs(state):
         raise Refuse("plan or spec changed or unverified, start a new run")
     found = None

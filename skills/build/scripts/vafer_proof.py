@@ -11,14 +11,14 @@ from __future__ import annotations
 from hashlib import sha256
 from pathlib import Path
 import ast
-import json
 import os
 import re
 import stat
 import time
 import warnings
 
-from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record, tidy
+from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record, tidy, write_whole
+from vafer_lock import await_index
 from vafer_plan import exempt_reason, read_text
 from vafer_verify import patient, read_record, remove_empty, run_cmd, test_result
 from vafer_workspace import FIX, prepare_output
@@ -141,12 +141,7 @@ def stored(repo, now) -> dict:
 def mark(repo, run, task, work, files) -> dict:
     """Write down what put_back() has to do, before the first project file changes."""
     marker = {"task": task["id"], "branch": git(repo, "symbolic-ref", "--short", "HEAD"), "work": sorted(work), "files": files}
-    draft = run / (MARKER + ".tmp")
-    with draft.open("w", encoding="utf-8") as fh:
-        json.dump(marker, fh, ensure_ascii=False, indent=1)
-        fh.flush()
-        os.fsync(fh.fileno())
-    patient(lambda: os.replace(draft, run / MARKER))
+    write_whole(run / MARKER, marker)
     return marker
 
 
@@ -174,8 +169,16 @@ def index_lines(entries, names, none) -> bytes:
 
 def unstage(repo, names):
     """Give these files the index entries that HEAD has. The files on disk stay as they are."""
+    await_index(repo)
     none = "0" * len(git(repo, "rev-parse", "HEAD"))
     git(repo, "update-index", "-z", "--index-info", data=index_lines(head_entries(repo, names), names, none))
+
+
+def move_branch(repo, old, new, names):
+    """Move the branch between two commits that differ in these files alone, and their index entries with it.
+    The files on disk stay as they are."""
+    git(repo, "update-ref", "-m", "vafer gate", "HEAD", new, old)
+    unstage(repo, names)
 
 
 def save_patch(repo, run, patch, now, new, head, none):
