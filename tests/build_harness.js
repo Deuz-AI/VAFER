@@ -8,9 +8,11 @@
 //   start                what the start runner returns; null makes the runner fail
 //   gateFails: {T1: 2}   T1 fails its first two gates; R1 is the correction.   refused: {label: message}   a command exited 2
 //   recorded: [T1]       the ledger holds a pass for T1 when the runner asks.   recordError: message
+//   recordStray: [file]  changes that the script names when the runner asks
 //   stray, review, recheck   fields for the answers of implementers and of the two reviewers
 // With edits the real script runs: the commands come from the prompts and from the briefs they print.
-//   edits: {T1: {file: text}, R1: {...}}, or a list with one such object per attempt
+//   edits: {T1: {file: text}, R1: {...}}, or a list with one such object per attempt. The agent of R1
+//          makes the attempts of its list itself, as its brief says
 //   evidence: criteria for review.json.   findings: those of the first review.   litter: {label: file}   an undeclared file left after the gate
 const fs = require('fs')
 const path = require('path')
@@ -81,15 +83,22 @@ function integrationStep(kind, who, prompt, call) {
   }
   if (error) return { gate: 'refused', reason: error, stray: [], rulings: [] }
   const all = [].concat(scenario.edits[who])
-  attempts[who] = (attempts[who] || 0) + 1
-  for (const [name, data] of Object.entries(all[attempts[who] - 1])) {
-    const file = path.resolve(repo, name)
-    if (path.relative(repo, file).startsWith('..') || !brief.text.includes(name)) throw new Error(name)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, data)
+  const edit = () => {
+    attempts[who] = (attempts[who] || 0) + 1
+    for (const [name, data] of Object.entries(all[attempts[who] - 1])) {
+      const file = path.resolve(repo, name)
+      if (path.relative(repo, file).startsWith('..') || !brief.text.includes(name)) throw new Error(name)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, data)
+    }
   }
+  edit()
   if (listed('none', call.label)) return { gate: 'none', reason: '', stray: [], rulings: [] }
-  const gate = follow(brief.text, 'gate')
+  let gate = follow(brief.text, 'gate')
+  while (kind === 'correct' && gate.code === 1 && attempts[who] < all.length) {
+    edit()
+    gate = follow(brief.text, 'gate')
+  }
   const litter = (scenario.litter || {})[call.label]
   if (litter) fs.writeFileSync(path.join(repo, litter), 'x')
   if (listed('fail', call.label)) throw new Error('stub failure')
@@ -124,7 +133,7 @@ async function agent(prompt, opts = {}) {
     const tokens = commandIn(prompt, 'gate')
     const task = tokens.includes('--fix') ? 'R1' : tokens[tokens.indexOf('--blocked') + 1]
     const pass = listed('recorded', task)
-    return { ok: pass, results: [{ task, status: pass ? 'pass' : 'fail', reason: pass ? '' : 'implementer blocked' }], stray: [] }
+    return { ok: pass, results: [{ task, status: pass ? 'pass' : 'fail', reason: pass ? '' : 'implementer blocked' }], stray: scenario.recordStray || [] }
   }
   const rulings = [`${label} decided X because Y; cost if wrong Z`]
   const refusal = (scenario.refused || {})[label]

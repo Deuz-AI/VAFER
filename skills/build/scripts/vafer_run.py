@@ -143,6 +143,13 @@ def correction(state, history):
     return entry if passed(state, {"run": entry.get("cmd")}, entry) else None
 
 
+def failed_once(history):
+    """The first attempt at the correction when it failed and the second one is still open, otherwise None. Only an entry
+    that ended the correction says final."""
+    entry = history.get(FIX, [{}])[-1]
+    return entry if entry.get("status") == "fail" and not entry.get("final") else None
+
+
 def proofs(run, state, done, review=None):
     history = ledger(run)
     return proof_report(state, {tid: history[tid] for tid in [*done, *([FIX] if correction(state, history) else [])]}, review or {})

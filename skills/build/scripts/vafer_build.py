@@ -16,7 +16,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       Refuses a git without a known author and a dirty tree, creates vafer-build/<run name> when on main or master,
       records the base and, as from, the branch it left (null when the run stays on an existing branch), and resumes from
       <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
-      the next task to build, and names them in unfinished. --python is the launcher in the commands that a brief
+      the next task to build, and names them in unfinished. For the edits of a correction that was cut off it refuses
+      and names the brief command that goes on with it. --python is the launcher in the commands that a brief
       prints; a resume keeps it.
   brief <run> implement|check|review|fix [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
       It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
@@ -31,8 +32,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       (logs/<id>-removed.log): a pass there is a fail here. If that run breaks before an assertion, one more keeps the
       Python files but empties the functions the task added or changed (logs/<id>-emptied.log).
       proof: {result: proven|weak|exempt|vacuous, reason, exit, seconds}.
-      results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?}], tail
-      being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
+      results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?, final?}], tail
+      being the last 30 log lines of a fail, and final true when no attempt can follow; exit 0 with no declared file
+      changed is a fail. stray: undeclared changes, and after a final fail all that are left.
       left: new files that no task declares and that the test or a commit hook left behind, five of them and how many
       more there are. They were moved to logs/<id>-left/, and the gate went on. A copy with other content that is there
       already stays, the new one gets a number: notes.md.2. Such a file that was there before the gate is a refusal. So is
@@ -45,10 +47,13 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       move to logs/<id>-parked.patch, which git apply restores, and its files go back to HEAD.
   gate <run> --fix [--exempt "<reason>"] [--message "..."] [--timeout 1800]  or  gate <run> --fix --blocked [--reason "..."]
       -> the same object for the one correction after a current branch review with open points, recorded as task R1.
-      It may change every file the plan declares and runs the Run lines of the tasks that declare a changed file one
-      after the other, or the Suite line when that had failed at this HEAD, which then counts as the run without the
-      change. A pass is committed as "R1: Fix review findings", or with the text after --message. A failure is final: the edits move to logs/R1-parked.patch and the tree
-      returns to HEAD. With --exempt the proof is weak and the next review has to judge the reason. Nothing changed but
+      It has two attempts, may change every file the plan declares and runs the Run lines of the tasks that declare a
+      changed file one after the other, or the Suite line when that had failed at this HEAD, which then counts as the run without the
+      change. A pass is committed as "R1: Fix review findings", or with the text after --message.
+      After a first failure the edits stay in the tree and brief fix gives its reason. A second one is final: the edits move to logs/R1-parked.patch and the tree returns to HEAD.
+      --blocked ends the correction at any point. After a failed attempt the entry repeats its reason and log, with the
+      new reason as closed. When the correction has ended already, it prints the recorded result.
+      With --exempt the proof is weak and the next review has to judge the reason. Nothing changed but
       logs/R1-notes.md written: status rejected, exit 0.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
       uncommitted, left}, proof}. left: as in gate, moved to logs/suite-left/. proof: {proven: [ids], weak: {id: reason},
@@ -81,13 +86,13 @@ sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_brief import cmd_brief
 from vafer_card import render
 from vafer_delivery import DIFF, at_work, changed, few, git, git_run, inspect_run, owning_up, pending_reviews, record, survey, tidy
-from vafer_fix import cmd_fix, hunks, open_points, review_findings
+from vafer_fix import cmd_fix, cut_off, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
 from vafer_lock import Refuse, alone
 from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, read_text
 from vafer_proof import restore
-from vafer_run import (branch_of, checkout, current_inputs, is_ancestor, ledger, left_behind, load, next_task, patches, proofs,
-                       task_groups, unrecorded)
+from vafer_run import (branch_of, checkout, command, current_inputs, is_ancestor, ledger, left_behind, load, next_task,
+                       patches, proofs, task_groups, unrecorded)
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 from vafer_workspace import FIX, check_fresh_build, output_dir, prepare_output
 
@@ -137,6 +142,9 @@ def start(run, plan, repo, python):
     old = load(run) if (run / "run.json").is_file() else None
     unfinished = changed(repo)
     if unfinished and not (old and (task := next_task(old, task_groups(run, old))) and set(unfinished) <= set(task["files"])):
+        if old and cut_off(run, old, unfinished):
+            again = command({**old, "python": launcher(python or old.get("python"))}, run, "brief", "fix")
+            raise Refuse(f"the correction of this run has unfinished edits in {', '.join(unfinished[:10])}. To go on with it, run {again}")
         raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(unfinished[:10]))
     branch, created = branch_of(repo), False
     left_branch = (old or {}).get("from")
@@ -245,7 +253,7 @@ def cmd_status(run: Path):
     history = ledger(run)
     points = open_points(state, head, groups, history, suite, review, dropped)[0]
     fix, saved = history.get(FIX, [{}])[-1], list(groups["parked"])
-    if fix.get("status") == "fail" and fix.get("head") == head:  # the verdict stays, for the commit is the same
+    if fix.get("final") and fix.get("head") == head:  # the verdict stays, for the commit is the same
         verdict["reasons"].append(f"the correction failed: {fix.get('reason')}")
         saved.append(FIX)
     k = len(suite["uncommitted"]) if isinstance(suite.get("uncommitted"), list) else 0

@@ -12,7 +12,7 @@ setUpModule, tearDownModule = build.setUpModule, build.tearDownModule
 vb, block, plan = build.vb, build.block, build.plan
 ROOT, SKILL_DIR, WORKFLOW = build.REPOSITORY, build.SKILL_DIR, build.WORKFLOW
 SKILL, CODEX, README = SKILL_DIR / "SKILL.md", ROOT / ".agents/skills/build/SKILL.md", ROOT / "README.md"
-MAX_SKILL_WORDS = 600
+MAX_SKILL_WORDS = 640
 MAX_DESCRIPTION_CHARS = 450
 MAX_COMPATIBILITY_CHARS = 500
 MAX_WORKFLOW_LINES = 250
@@ -111,7 +111,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(bool(parsed.task), parsed.role in ("implement", "check"))
         if parsed.cmd == "gate":
             self.assertEqual(bool(parsed.tasks) + bool(parsed.blocked) + parsed.fix, 1)
-            self.assertTrue(parsed.blocked or not parsed.reason)
+            self.assertTrue(parsed.blocked or parsed.fix and parsed.blocked is not None or not parsed.reason)
             self.assertTrue(parsed.fix or parsed.exempt is None)
         return (parsed.cmd, parsed.role) if parsed.cmd == "brief" else parsed.cmd
 

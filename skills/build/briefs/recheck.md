@@ -1,6 +1,6 @@
 # Review the correction
 
-This branch was reviewed before and then corrected once. You judge the correction. You fix nothing and edit no project file.
+This branch was reviewed before and then corrected. You judge the correction. You fix nothing and edit no project file.
 
 Working tree: {{repo}}
 Plan: {{plan}}

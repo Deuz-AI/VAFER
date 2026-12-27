@@ -73,8 +73,9 @@ def render(state, report, texts, review, history, testable) -> str:
              if not set(criteria).intersection(t.get("covers", []))]
     if fix := history.get(FIX, [{}])[-1]:
         count, made = len(fix.get("points", [])), fix["status"] == "pass"
-        what = {"pass": without_change(proof, FIX), "rejected": "no change, every point was rejected"}
-        rows.append(row(f"{count} review point{'' if count == 1 else 's'}", names[FIX], what.get(fix["status"], "the correction failed"),
+        what = {"pass": without_change(proof, FIX), "rejected": "no change, every point was rejected",
+                "fail": "the correction failed" if fix.get("final") else "the first attempt failed, a second one is open"}
+        rows.append(row(f"{count} review point{'' if count == 1 else 's'}", names[FIX], what[fix["status"]],
                         f"`{fix['commit'][:7]}`" if made else "", said(review, "proof", FIX)))
 
     findings = sorted(report["findings"], key=lambda f: RANK.get(str(f.get("severity")), 3))

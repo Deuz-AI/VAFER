@@ -1,4 +1,4 @@
-"""The open points of a branch review are corrected once: status counts them, gate --fix proves and commits one correction."""
+"""The open points of a branch review are corrected once: status counts them, gate --fix proves and commits one correction, in at most two attempts."""
 from __future__ import annotations
 
 import io
@@ -150,6 +150,15 @@ class FixCase(build.RepoCase):
 
     def command(self, *rest):
         return " ".join([f'python "{build.SCRIPT.as_posix()}" {rest[0]} "{self.run.resolve().as_posix()}"', *rest[1:]])
+
+    def failed_once(self):
+        """A run whose review had one finding and whose first attempt at the correction has no test."""
+        self.ready()
+        before = self.review(FINDING)
+        self.write("price.py", NET_FIXED)
+        code, out, entry = self.fix()
+        self.assertEqual((code, out["failed"]), (1, ["R1"]), out)
+        return before, entry
 
     def corrected(self, files=None):
         """A run whose review had one finding and whose correction is committed."""
@@ -335,24 +344,66 @@ class FixGateTest(FixCase):
         self.assertEqual((code, self.state()), (0, (entry["commit"], "")), out)
         self.assertEqual(build.git(self.repo, "show", "HEAD:price.py"), NET_FIXED + "# formatted")
 
-    def test_a_correction_that_no_test_notices_is_taken_out_again(self):
-        self.ready()
-        before = self.review(FINDING)
-        self.write("price.py", NET_FIXED)
+    def test_a_first_failure_leaves_everything_for_the_second_attempt(self):
+        before, entry = self.failed_once()
+        self.assertEqual((before["result"], before["to_fix"]), ("FAIL", 1))
+        self.assertIn(VACUOUS, entry["reason"])
+        self.assertEqual(("patch" in entry, "final" in entry, self.patch.exists()), (False, False, False))
+        self.assertEqual([(e["task"], e["status"]) for e in self.ledger()[2:]], [("R1", "fail")])
+        self.assertEqual(self.state(), (self.old, "M price.py"))
+        self.assertEqual((self.repo / "price.py").read_text(encoding="utf-8"), NET_FIXED)
+        out = self.status()
+        self.assertEqual((out["to_fix"], out["patches"], out["review"]), (1, {}, "current"))
+        self.assertEqual(out["reasons"], [*before["reasons"], "working tree is dirty"])
+        self.assertIn("\n| 1 review point | R1 Fix review findings | the first attempt failed, a second one is open | | |\n", self.card())
+        self.assertNotIn("the correction failed", self.card())
+
+        text = self.brief("fix")
+        for part in ("\n- high · price.py:2 · A price below ten turns negative. · net(5) returns -5\n",
+                     "\n## This is the second and last attempt\n", f"\nThe first one failed: {entry['reason']}\n",
+                     f"\nIts log is {self.run.resolve().as_posix()}/logs/R1.log. ", f"\n    {self.command('gate', '--fix')}\n"):
+            self.assertIn(part, text)
+        for part in ("{{", "\n\n\n", "-debug.md"):
+            self.assertNotIn(part, text)
+        self.assertEqual(self.state(), (self.old, "M price.py"))
+
+        self.write("tests/test_price.py", SEES_PRICE)
         code, out, entry = self.fix()
-        self.assertEqual((code, out["failed"], entry["patch"]), (1, ["R1"], str(self.patch)), out)
+        self.assertEqual((code, out["passed"], self.state()), (0, ["R1"], (entry["commit"], "")), out)
+        self.assertEqual(self.committed(), ["price.py", "tests/test_price.py"])
+        self.assertEqual([(e["task"], e["status"]) for e in self.ledger()[2:]], [("R1", "fail"), ("R1", "pass")])
+        self.assertIn("# Review the correction\n", self.brief("review"))
+        self.package()
+        out = self.review()
+        self.assertEqual((out["result"], out["reasons"], out["to_fix"]), ("PASS", [], 0))
+
+    def test_the_first_brief_speaks_of_no_failure(self):
+        self.ready()
+        self.review(FINDING)
+        text = self.brief("fix")
+        self.assertIn("two attempts", text)
+        self.assertNotIn("The first one failed", text)
+
+    def test_a_second_failure_is_final(self):
+        before, _ = self.failed_once()
+        code, out, entry = self.fix()
+        self.assertEqual((code, out["failed"], entry["patch"], entry["final"]), (1, ["R1"], str(self.patch), True), out)
         self.assertIn(VACUOUS, entry["reason"])
         self.assertIn(b"max(0, price - 10)", self.patch.read_bytes())
-        self.assertEqual(self.state(), (self.old, ""))
+        self.assertEqual((self.state(), len(self.ledger())), ((self.old, ""), 4))
         out = self.status()
         reason = "the correction failed: " + entry["reason"]
         self.assertEqual((out["result"], out["review"], out["to_fix"]), (before["result"], "current", 0))
         self.assertEqual((before["result"], out["reasons"]), ("FAIL", [*before["reasons"], reason]))
         self.assertEqual(out["patches"], {"R1": str(self.patch)})
         self.assertIn("logs/R1-parked.patch", self.card().split("## Open points")[1])
-        self.write("price.py", NET_FIXED)
-        code, out, _ = self.fix()
-        self.assertEqual((code, "used" in out["error"]), (2, True), out)
+        self.assertIn("\n| 1 review point | R1 Fix review findings | the correction failed | | |\n", self.card())
+        self.assertIn("nothing to fix", self.brief("fix", 2))
+        for dirty in (False, True):
+            if dirty:
+                self.write("price.py", NET_FIXED)
+            code, out, _ = self.fix()
+            self.assertEqual((code, "used" in out["error"]), (2, True), out)
         build.git(self.repo, "restore", "price.py")
         self.assertIn("# Review the branch\n", self.brief("review"))  # there is no correction to judge
 
@@ -360,6 +411,7 @@ class FixGateTest(FixCase):
         self.ready()
         self.assertEqual(self.review({**FINDING, "severity": "medium"})["result"], "PASS")
         self.write("price.py", "def net(price):\n    return 1\n")
+        self.assertEqual((self.fix()[0], self.status()["result"]), (1, "INCOMPLETE"))
         self.assertEqual(self.fix()[0], 1)
         out = self.status()
         self.assertEqual((out["result"], out["reasons"]), ("PASS", ["the correction failed: exit 1"]))
@@ -371,11 +423,84 @@ class FixGateTest(FixCase):
         hook.write_text("#!/bin/sh\necho hook says no\nexit 1\n", encoding="utf-8", newline="\n")
         hook.chmod(0o755)
         self.put(CORRECTION)
-        code, _, entry = self.fix()
-        self.assertEqual((code, entry["reason"]), (1, "git add or commit failed; see the log"))
-        self.assertIn("hook says no", entry["tail"])
-        self.assertEqual(self.state(), (self.old, ""))
-        self.assertTrue(self.patch.is_file())
+        for parked in (False, True):
+            code, _, entry = self.fix()
+            self.assertEqual((code, entry["reason"]), (1, "git add or commit failed; see the log"))
+            self.assertIn("hook says no", entry["tail"])
+            self.assertEqual((self.state()[1] == "", self.patch.is_file()), (parked, parked))
+        self.assertEqual(self.state()[0], self.old)
+
+    def test_blocked_after_a_failure_ends_with_the_reason_of_that_attempt(self):
+        _, first = self.failed_once()
+        log = (self.run / "logs/R1.log").read_bytes()
+        (self.run / "review.json").unlink()  # it ends at any point
+        code, out, entry = self.fix("--blocked", "--reason", "the agent stopped")
+        self.assertEqual((code, out["stray"], entry["patch"], entry["final"]), (1, [], str(self.patch), True), out)
+        self.assertEqual((entry["reason"], entry["closed"]), (first["reason"], "implementer blocked: the agent stopped"))
+        self.assertEqual([entry[key] for key in ("exit", "cmd", "points", "proof")], [first[key] for key in ("exit", "cmd", "points", "proof")])
+        self.assertEqual(((self.run / "logs/R1.log").read_bytes(), self.state()), (log, (self.old, "")))
+        out = self.review(FINDING)
+        self.assertEqual((out["to_fix"], out["reasons"][-1]), (0, "the correction failed: " + first["reason"]))
+        self.assertEqual(self.fix()[0], 2)
+
+    def test_blocked_after_the_end_returns_the_record_and_changes_nothing(self):
+        self.failed_once()
+        self.fix()
+        ledger = self.ledger()
+        self.write("price.py", NET_FIXED)
+        code, out, entry = self.fix("--blocked", "--reason", "too late")
+        self.assertEqual((code, entry["reason"], "closed" in entry), (1, ledger[-1]["reason"], False), out)
+        self.assertEqual(out["stray"], ["price.py"])  # after the end no edit belongs to the correction
+        self.assertEqual((self.ledger(), self.state()), (ledger, (self.old, "M price.py")))
+
+    def test_points_can_be_rejected_after_a_failed_attempt(self):
+        self.failed_once()
+        self.write("price.py", NET)
+        self.assertIn("R1-notes.md", self.fix()[1]["error"])
+        self.notes.write_text("rejected: net() never sees such a price\n", encoding="utf-8")
+        code, out, entry = self.fix()
+        self.assertEqual((code, entry["status"], self.status()["to_fix"]), (0, "rejected", 0), out)
+
+    def test_a_refusal_costs_no_attempt(self):
+        self.failed_once()
+        self.write("helper.py", "x = 1\n")
+        code, out, _ = self.fix()
+        self.assertEqual((code, "helper.py" in out["error"], len(self.ledger())), (2, True, 3), out)
+        (self.repo / "helper.py").unlink()
+        self.write("tests/test_price.py", SEES_PRICE)
+        self.assertEqual(self.fix()[0], 0)
+
+    def test_one_failure_of_an_older_version_counts_as_the_first(self):
+        self.ready()
+        self.review(FINDING)
+        old = {"task": "R1", "status": "fail", "result": "FAIL", "commit": None, "cmd": SUITE, "exit": 1, "seconds": 1,
+               "reason": "exit 1", "head": self.old, "points": ["one"]}
+        with (self.run / "ledger.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(old) + "\n")
+        self.assertEqual(self.status()["to_fix"], 1)
+        self.put(CORRECTION)
+        code, out, _ = self.fix()
+        self.assertEqual((code, out["passed"]), (0, ["R1"]), out)
+
+    def test_start_names_the_command_that_goes_on_with_a_correction(self):
+        self.ready()
+        self.write("price.py", NET_FIXED)
+        self.assertIn("commit or stash", self.start(plan())[1]["error"])  # nothing to correct yet
+        self.review(FINDING)
+        for attempts in (0, 1):
+            code, out = self.start(plan())
+            self.assertEqual((code, len(self.ledger())), (2, 2 + attempts), out)
+            self.assertIn("price.py", out["error"])
+            self.assertTrue(out["error"].endswith(self.command("brief", "fix")), out)
+            self.assertEqual(self.state(), (self.old, "M price.py"))
+            if not attempts:
+                self.fix()
+        self.write("other.txt", "mine\n")
+        self.assertIn("commit or stash", self.start(plan())[1]["error"])
+        (self.repo / "other.txt").unlink()
+        self.fix()
+        self.write("price.py", NET_FIXED)  # the correction has ended
+        self.assertIn("commit or stash", self.start(plan())[1]["error"])
 
     def test_a_failed_suite_is_the_run_without_the_correction(self):
         self.ready(before={"price.py": "def net(price):\n    return price\n",
@@ -487,12 +612,14 @@ class FixGateTest(FixCase):
         self.review(FINDING)
         self.write("price.py", NET_FIXED)
         self.notes.write_text("solved\n", encoding="utf-8")
+        self.assertEqual(self.fix()[0], 1)
         with mock.patch.object(vafer_gate, "park", side_effect=lambda *a: [proof.park(*a), sys.exit(9)]), \
                 self.assertRaises(SystemExit):
             self.fix()
-        self.assertEqual((self.state(), len(self.ledger())), ((self.old, ""), 2))
+        self.assertEqual((self.state(), len(self.ledger())), ((self.old, ""), 3))
         code, out, entry = self.fix()  # nothing is changed now, and the notes do not make that a rejection
         self.assertEqual((code, entry["status"], entry["patch"]), (1, "fail", str(self.patch)), out)
+        self.assertEqual((entry["final"], self.status()["to_fix"]), (True, 0))
 
     def test_a_long_suite_gets_the_time_that_package_has(self):
         import vafer_fix
@@ -567,14 +694,35 @@ class FixWorkflowTest(unittest.TestCase):
         result = played["result"]
         self.assertEqual((result["ok"], result["result"], result["review"]["findings"]), (False, "FAIL", 4))
 
-    def test_a_failed_or_refused_correction_leaves_the_first_verdict(self):
-        for scenario, gate, reason in (({"gateFails": {"R1": 1}}, "fail", "exit 1"),
-                                       ({"refused": {"correct": "no current review"}}, "refused", "no current review")):
-            for verdict in ("FAIL", "PASS"):
-                played = self.play(review={"verdict": verdict, "to_fix": 1}, **scenario)
-                self.assertEqual(self.tail(played), ["review", "correct"])
-                result = played["result"]
-                self.assertEqual((result["result"], result["fix"]), (verdict, {"gate": gate, "reason": reason}))
+    def test_a_failed_correction_is_closed_and_leaves_the_first_verdict(self):
+        for verdict in ("FAIL", "PASS"):
+            played = self.play(review={"verdict": verdict, "to_fix": 1}, gateFails={"R1": 1})
+            self.assertEqual(self.tail(played), ["review", "correct", "record:R1"])
+            call, result = played["calls"][-1], played["result"]
+            self.assertRegex(call["prompt"], f'{re.escape(COMMAND)}gate "C:/r/run" --fix --blocked --reason "[^"]+"\n')
+            self.assertEqual((call["effort"], call["phase"]), ("low", "Fix review findings"))
+            self.assertEqual((result["result"], result["ok"]), (verdict, verdict == "PASS"))
+            self.assertEqual(result["fix"], {"gate": "fail", "reason": "exit 1"})  # not that of the closing command
+
+    def test_a_refused_correction_is_never_a_pass(self):
+        for verdict in ("FAIL", "PASS"):
+            played = self.play(review={"verdict": verdict, "to_fix": 1}, refused={"correct": "no task declares helper.py"})
+            self.assertEqual(self.tail(played), ["review", "correct"])
+            result = played["result"]
+            self.assertEqual((result["ok"], result["result"]), (False, "INCOMPLETE"))
+            self.assertEqual(result["fix"], {"gate": "refused", "reason": "no task declares helper.py"})
+
+    def test_a_correction_that_could_not_be_closed_is_never_a_pass(self):
+        first = {"verdict": "PASS", "to_fix": 1}
+        for scenario, gate in (({"fail": ["record:R1"]}, "refused"), ({"recordError": "still running"}, "refused"),
+                               ({"recordStray": ["src/greet.py"]}, "fail")):  # edits that did not move aside
+            result = self.play(review=first, gateFails={"R1": 1}, **scenario)["result"]
+            self.assertEqual((result["ok"], result["result"], result["fix"]["gate"]), (False, "INCOMPLETE", gate), scenario)
+
+    def test_the_record_of_a_pass_wins_over_the_report_of_a_failure(self):
+        played = self.play(review=OPEN, gateFails={"R1": 1}, recorded=["R1"])
+        self.assertEqual(self.tail(played), ["review", "correct", "record:R1", "recheck"])
+        self.assertEqual((played["result"]["ok"], played["result"]["fix"]), (True, {"gate": "pass", "reason": ""}))
 
     def test_an_agent_without_a_result_is_settled_by_the_script(self):
         for how in ("fail", "none"):
@@ -588,7 +736,7 @@ class FixWorkflowTest(unittest.TestCase):
             self.assertEqual(self.tail(played), ["review", "correct", "record:R1", "recheck"])
             self.assertTrue(played["result"]["ok"])
         played = self.play(review=OPEN, fail=["correct", "record:R1"])
-        self.assertEqual((played["result"]["fix"]["gate"], played["result"]["result"]), ("refused", "FAIL"))
+        self.assertEqual((played["result"]["fix"]["gate"], played["result"]["result"]), ("refused", "INCOMPLETE"))
 
     def test_a_correction_nobody_judged_is_not_a_pass(self):
         for scenario in ({"fail": ["recheck"]}, {"recheck": {"package_error": "missing"}}, {"recheck": {"suite_exit": 1}}):
@@ -605,31 +753,54 @@ class FixWorkflowTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class FixIntegrationTest(FixCase):
-    def test_a_whole_round_with_the_real_script(self):
+    def play_round(self, corrections):
         self.run.mkdir(parents=True)
         (self.run / "spec.md").write_text(SPEC, encoding="utf-8")
         (self.run / "plan.md").write_text(plan(), encoding="utf-8")
         args = {k: p.as_posix() for k, p in {"plan": self.run / "plan.md", "repo": self.repo, "run": self.run,
                                              "script": build.SCRIPT}.items()}
-        scenario = {"args": args, "python": sys.executable, "edits": {**WORK, "R1": CORRECTION}, "evidence": CRITERIA,
+        scenario = {"args": args, "python": sys.executable, "edits": {**WORK, "R1": corrections}, "evidence": CRITERIA,
                     "findings": [FINDING]}
         out = subprocess.run(["node", str(build.HARNESS), str(build.WORKFLOW), json.dumps(scenario)], cwd=self.repo,
                              capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stderr)
         played = json.loads(out.stdout)
-        calls = {c["label"]: c for c in played["calls"]}
+        return played, {c["label"]: c for c in played["calls"]}
+
+    def test_a_whole_round_with_the_real_script(self):
+        played, calls = self.play_round([{"price.py": NET_FIXED}, CORRECTION])  # one agent makes both attempts
         self.assertEqual(list(calls), ["start", "impl:T1", "impl:T2", "review", "correct", "recheck"], played["logs"])
         self.assertEqual((played["result"]["result"], played["result"]["fix"]["gate"]), ("PASS", "pass"), played)
         self.assertIn("A price below ten turns negative.", calls["correct"]["brief"])
         self.assertIn("# Review the branch\n", calls["review"]["brief"])
         self.assertIn("# Review the correction\n", calls["recheck"]["brief"])
-        self.assertEqual([(e["task"], e["status"]) for e in self.ledger()], [("T1", "pass"), ("T2", "pass"), ("R1", "pass")])
+        self.assertEqual([(e["task"], e["status"]) for e in self.ledger()], 
+                         [("T1", "pass"), ("T2", "pass"), ("R1", "fail"), ("R1", "pass")])
         first = json.loads((self.run / "review.previous.json").read_text(encoding="utf-8"))
         self.assertEqual(first["findings"], [FINDING])
         out = self.status()
         self.assertEqual((out["result"], out["to_fix"], out["done"]), ("PASS", 0, ["T1", "T2"]))
         self.assertTrue(re.search(r"^\| 1 review point \| R1 Fix review findings \| the test fails ", self.card(), re.M))
         self.assertEqual(self.state()[1], "")
+
+    def test_an_agent_that_stops_after_its_first_attempt_leaves_a_clean_tree(self):
+        played, calls = self.play_round([{"price.py": NET_FIXED}])
+        self.assertEqual(list(calls), ["start", "impl:T1", "impl:T2", "review", "correct", "record:R1"], played["logs"])
+        result, entries = played["result"], self.ledger()[2:]
+        self.assertEqual((result["result"], result["ok"], result["fix"]["gate"]), ("FAIL", False, "fail"))
+        self.assertIn(VACUOUS, result["fix"]["reason"])
+        self.assertEqual([(e["status"], e["reason"]) for e in entries], [("fail", result["fix"]["reason"])] * 2)
+        self.assertEqual([e.get("final", False) for e in entries], [False, True])
+        self.assertEqual((self.state()[1], (self.run / "logs/R1-parked.patch").is_file()), ("", True))
+
+
+class TextTest(unittest.TestCase):
+    def test_every_text_gives_the_correction_two_attempts(self):
+        root = build.SCRIPT.parents[3]
+        for name in ("skills/build/SKILL.md", "skills/build/briefs/fix.md", ".agents/skills/build/SKILL.md", "CHANGELOG.md", "README.md"):
+            lines = (root / name).read_text(encoding="utf-8").splitlines()
+            self.assertTrue([x for x in lines if "two attempts" in x], name)
+            self.assertEqual([x for x in lines if re.search(r"You correct them once|fix. yourself, once|the one correction", x)], [], name)
 
 
 if __name__ == "__main__":

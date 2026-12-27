@@ -204,7 +204,7 @@ vafer:deep-research   plan → 8 researchers at once, each with an editor → sc
 vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator groups → 3 judges → script ranks → concept cards
 vafer:design          read the project → propose a design → you settle what is hard to undo → write a spec and acceptance criteria
 vafer:plan            read the code → map the files → cut the tasks → lint → one fresh reader → you approve
-vafer:build           start → one task at a time: test first, code, gate commits → second reader for high risk → review the branch → fix once → verify
+vafer:build           start → one task at a time: test first, code, gate commits → second reader for high risk → review the branch → fix in up to two attempts → verify
 vafer:review          read the change → check requirements, callers and tests → report findings; for received comments: check each claim → fix or answer with evidence
 vafer:finish          show what is left and what happened → after PASS ask once: merge, pull request or keep
 vafer:debug           reproduce → test a hypothesis → regression test and fix when requested → verify
@@ -216,7 +216,7 @@ vafer:eval            prep the cells → one agent per cell, all at once → bli
 
 **Brainstorm** separates idea generation, refinement and judging. **Plan** defines interfaces and tests up front, because whoever builds a task sees only its own part of the plan. A fresh reader checks plans with four or more tasks when available.
 
-**Build** works the same way in both modes. The script prints a brief for each role, and the agent that writes the code also runs the gate. Up to three tasks are built by your session, and a fresh agent reviews the branch. From four tasks on a workflow gives each task its own agent. Without the Workflow tool, and in Codex, the session builds plans of any size. When the review finds something to fix, one correction with its own test follows and a new reviewer reads it. Build resumes from its ledger and verifies the recorded commits.
+**Build** works the same way in both modes. The script prints a brief for each role, and the agent that writes the code also runs the gate. Up to three tasks are built by your session, and a fresh agent reviews the branch. From four tasks on a workflow gives each task its own agent. Without the Workflow tool, and in Codex, the session builds plans of any size. When the review finds something to fix, one correction with its own test follows, in at most two attempts, and a new reviewer reads it. Build resumes from its ledger and verifies the recorded commits.
 
 **Eval** counts the outputs for each trial and runs an exact permutation test. For subjective comparisons, judges see the versions blind in both orders. A pair counts only when the decisions agree.
 
@@ -302,7 +302,7 @@ In the deep-research comparison, the judges found no errors in the checked facts
 The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
-- In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds two. In a session only the second review adds one.
+- In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds up to three: one corrects, one reviews the correction, and one records the result if the first gives up or is cut off. In a session only the second review adds one.
 - A build run that is cut off resumes the same way, or from its ledger when the run id is lost or the session built it.
 - A second brainstorm round can steer away from the earlier ideas (`avoid`), stay inside one theme (`focus`) or use angles of your own (`lenses`).
 
@@ -340,7 +340,7 @@ The times and the vafer:eval agent counts are estimates for the current versions
 | `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
 | `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. `left` names new files that the test or a hook left behind, now in `logs/T1-left/`. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
 | `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
-| `gate <run> --fix` | Tests and commits the one correction after a review with open points, as `R1`. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. A failed correction moves to `logs/R1-parked.patch`. |
+| `gate <run> --fix` | Tests and commits the correction after a review with open points, as `R1`. It has two attempts. After a first failure the edits stay, and `brief <run> fix` gives the reason and the log. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. After a second failure the edits move to `logs/R1-parked.patch` and the files return to the last commit. `gate <run> --fix --blocked --reason "<sentence>"` ends the correction before that. |
 | `doctor <run>` or `finish <run>` | Two names for one inventory: the current branch, `run_branch`, `from` (the branch the run left), worktrees, ignored directories, active changes and recorded events. All files stay in place. |
 | `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt, and as `left` the files that the suite left behind. Each new package requires a fresh review of its HEAD. |
 | `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `patches` names the saved edits of parked tasks, `left` the files that test runs left behind and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |

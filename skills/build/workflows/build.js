@@ -8,7 +8,7 @@ export const meta = {
     { title: 'Repair failed checks', detail: 'one fresh agent for a task that failed its first gate' },
     { title: 'Review risky changes', detail: 'check the task commit against its requirements' },
     { title: 'Review the branch', detail: 'package the branch, run the suite, one reviewer reads the diff' },
-    { title: 'Fix review findings', detail: 'only when the review leaves points open: one agent corrects them once, one reviews the correction' },
+    { title: 'Fix review findings', detail: 'only when the review leaves points open: one agent corrects them in at most two attempts, one reviews the correction' },
   ],
 }
 
@@ -118,15 +118,18 @@ const reviewTask = async (id) => {
 }
 
 // What the gate made of an agent's work, as {gate, reason, stray}. The script's record settles it when the agent ends
-// without a result. flags name the attempt for the script.
-const settle = async (work, id, flags, label, step) => {
+// without a result, and also when one that may try again itself reports a failure: then why closes its work.
+// flags name the attempt for the script.
+const settle = async (work, id, flags, label, step, why) => {
   if (work) (work.rulings || []).forEach((ruling) => rulings.push({ task: id, ruling }))
-  if (work && ['pass', 'fail', 'refused'].includes(work.gate)) return work
-  const g = await ask(RUNNER(`gate "${run}" ${flags} --reason "the agent ended without a result"`, 'It records a failed attempt, or returns the result the script already has.'),
+  const failed = work && work.gate === 'fail'
+  if (work && ['pass', 'refused'].includes(work.gate) || failed && !why) return work
+  const g = await ask(RUNNER(`gate "${run}" ${flags} --reason "${failed ? why : 'the agent ended without a result'}"`, 'It records a failed attempt, or returns the result the script already has.'),
     { label, phase: step, schema: GATE, effort: 'low' })
   const entry = g && !g.error && (g.results || []).find((x) => x.task === id)
   if (!entry) return { gate: 'refused', reason: (g && g.error) || 'no record of the attempt' }
-  return { gate: g.ok && entry.status !== 'fail' ? 'pass' : 'fail', reason: entry.reason, stray: g.stray }
+  if (g.ok && entry.status !== 'fail') return { gate: 'pass', reason: entry.reason, stray: g.stray }
+  return { gate: 'fail', reason: (failed && work.reason) || entry.reason, stray: g.stray }
 }
 const noteStray = (work) => { for (const f of work.stray || []) if (!declared.has(f)) stray.add(f) }
 
@@ -170,15 +173,18 @@ for (const t of todo) {
   if (open) return stop(open)
 }
 
-// The one correction of the open points, and its review. Returns null when the first verdict stands.
+// The one correction of the open points, and its review. The agent makes both attempts. Returns null when the first
+// verdict stands: after a failure the tree is back at the reviewed commit, after a refusal the edits are still there.
 let fix = null
 const correct = async () => {
   const step = 'Fix review findings'
   phase(step)
   const work = await settle(
     await ask(follow('fix'), { label: say('Bulguları düzelt', 'Fix the findings'), phase: step, schema: WORK, effort: 'high' }),
-    'R1', '--fix --blocked', say('Düzeltmenin sonucunu kaydet', 'Record the correction'), step)
-  noteStray(work)
+    'R1', '--fix --blocked', say('Düzeltmenin sonucunu kaydet', 'Record the correction'), step,
+    'the agent stopped after a failed attempt')
+  if (work.gate === 'fail') (work.stray || []).forEach((f) => stray.add(f)) // edits that did not move aside
+  else noteStray(work)
   fix = { gate: work.gate, reason: work.reason || '' }
   if (work.gate !== 'pass') {
     log(say('Düzeltme olmadı: ', 'The correction failed: ') + short(work.reason))
@@ -200,12 +206,13 @@ else {
 }
 const reviewed = review && !review.package_error
 const complete = done.length > 0 && !parked.length && !skipped.length && !dropped.length && !stray.size
+const refused = fix && fix.gate === 'refused' // its edits can still be in the tree
 const verdict = S.verified ? 'PASS' : !reviewed ? 'INCOMPLETE' : review.suite_exit ? 'FAIL' : review.verdict
-const ok = Boolean(complete && verdict === 'PASS' && (S.verified || (reviewed && review.suite_exit === 0)))
+const ok = Boolean(complete && !refused && verdict === 'PASS' && (S.verified || (reviewed && review.suite_exit === 0)))
 return {
   ...state({ dropped }),
   workflow_ok: Boolean(A.review === false || S.verified || !done.length || reviewed),
-  ok, result: ok ? 'PASS' : parked.length || verdict === 'FAIL' ? 'FAIL' : 'INCOMPLETE',
+  ok, result: ok ? 'PASS' : refused ? 'INCOMPLETE' : parked.length || verdict === 'FAIL' ? 'FAIL' : 'INCOMPLETE',
   suite: review && !review.package_error ? { exit: review.suite_exit, last_line: review.suite_last_line } : null,
   review: review ? { findings: review.findings, declined: review.declined, to_fix: review.to_fix, error: review.package_error || '' } : null,
   fix, // {gate, reason} of the one correction, or null

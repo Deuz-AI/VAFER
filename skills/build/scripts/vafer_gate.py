@@ -71,19 +71,20 @@ def answer(run, state, task, entry):
     return (0 if good else 1), {"ok": good, "results": [{**{k: v for k, v in entry.items() if k not in ("left", "kept")}, **more}],
                                 "failed": [] if good else ids, "passed": ids if entry["status"] == "pass" else [],
                                 "left": few(entry.get("left", [])), "kept": entry.get("kept", []),
-                                "stray": sorted(set(changed(state["repo"])) - set(task["files"]))}
+                                "stray": sorted(set(changed(state["repo"])) - set(() if entry.get("final") else task["files"]))}
 
 
-def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
+def attempt(run, state, task, timeout, blocked, last, more=None, after=None) -> dict:
     """Make one attempt and return its ledger entry. An attempt that ends in a refusal names what it has moved."""
     trace = {"left": [], "kept": []}
     with owning_up(run, task["id"], trace):
-        return try_task(run, state, task, timeout, blocked, last, more, trace)
+        return try_task(run, state, task, timeout, blocked, last, more, trace, after)
 
 
-def try_task(run, state, task, timeout, blocked, last, more, trace):
+def try_task(run, state, task, timeout, blocked, last, more, trace, after):
     """blocked is the reason when nothing can be tested, more what else the ledger keeps. trace takes the files that the
     commands of this attempt leave behind, which are moved out of the tree at once, and the edits that it replaces.
+    after is an earlier failed attempt that this one only closes: its result, reason and log stay.
     When the last attempt fails, the task's edits move into a patch before the ledger says so: a gate killed in between
     can simply run again."""
     log = run / "logs" / f"{task['id']}.log"
@@ -95,8 +96,11 @@ def try_task(run, state, task, timeout, blocked, last, more, trace):
                 "result": outcome if good or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": task["run"],
                 "exit": code, "seconds": seconds, "fingerprint": state["fingerprint"],
                 **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {}),
+                **({"final": True} if last and not good else {}),
                 **{key: sorted(set(found)) for key, found in trace.items() if found}, **(more or {})}
-    if blocked:
+    if after:
+        code, seconds, outcome, reason, proof = (after.get(key) for key in ("exit", "seconds", "result", "reason", "proof"))
+    elif blocked:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("Implementer blocked. No test or commit attempted.\n", encoding="utf-8")
         code, seconds, outcome, reason = None, 0, "FAIL", blocked

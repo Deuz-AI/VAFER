@@ -8,7 +8,7 @@ from vafer_delivery import DIFF, changed, declared, git, has_text
 from vafer_gate import answer, attempt, blocked_reason, check_message, made_meanwhile
 from vafer_lock import Refuse
 from vafer_plan import criterion_texts, norm_path, read_text
-from vafer_run import checkout, correction, is_ancestor, keep, ledger, load, task_groups
+from vafer_run import checkout, correction, failed_once, is_ancestor, keep, ledger, load, task_groups
 from vafer_verify import judged, on_commit_alone, read_record, review_state, suite_state
 from vafer_workspace import FIX, prepare_output
 
@@ -59,7 +59,7 @@ def point(*parts) -> str:
 def open_points(state, head, groups, history, suite, review, dropped):
     """What the one correction has to solve, as one line per point, and why there is nothing to solve when it is empty.
     Uncommitted files do not matter here: the correction itself is one while it is being written."""
-    if history.get(FIX):
+    if history.get(FIX) and not failed_once(history):
         return [], "the one correction of this run was used"
     tasks = {t["id"]: t for t in state["tasks"]}
     if waiting := [tid for tid in tasks if tid not in groups["done"]]:
@@ -95,6 +95,14 @@ def to_solve(run, state) -> list:
     return points
 
 
+def cut_off(run, state, files) -> bool:
+    """These changed files can be a correction that was cut off, before or after its first attempt."""
+    try:
+        return set(files) <= set(declared(state)) and bool(to_solve(run, state))
+    except Refuse:
+        return False
+
+
 def edited(state) -> list:
     """The changed files. All of them have to belong to a task."""
     dirty = sorted(set(changed(state["repo"])))
@@ -108,7 +116,8 @@ def notes(run) -> Path:
 
 
 def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason="", message=None):
-    """gate --fix: test, prove and commit the correction like a task. There is one attempt, whatever comes of it."""
+    """gate --fix: test, prove and commit the correction like a task. A first failure leaves the edits in the tree, a second one
+    or --blocked ends the correction."""
     if reason and not blocked:
         raise Refuse("--reason belongs to --blocked")
     if exempt is not None and (blocked or not re.search(r"\w", exempt)):
@@ -123,17 +132,22 @@ def gate_fix(run, timeout, exempt, blocked, reason, message, seen):
     """seen is the ledger as it was before this command waited for the checkout."""
     state = load(run)
     history, task = ledger(run), {"id": FIX, "title": TITLE, "files": declared(state), "message": message}
-    if late := made_meanwhile(FIX, seen, history):
+    first = failed_once(history)
+    if (late := made_meanwhile(FIX, seen, history)) and not (blocked and first):
         return answer(run, state, task, late)
-    if used := history.get(FIX):
-        entry = used[-1]
-        if changed(state["repo"]) or not (blocked if entry["status"] == "fail" else entry["status"] == "rejected"
-                                          or correction(state, history)):
+    if history.get(FIX) and not first:
+        entry = history[FIX][-1]
+        gone = entry["status"] == "pass" and not correction(state, history)
+        if gone or not blocked and (entry["status"] == "fail" or changed(state["repo"])):
             raise Refuse(f"the one correction of this run was used, it ended with {entry['status']}")
         return answer(run, state, task, entry)
-    points, head = to_solve(run, state), git(state["repo"], "rev-parse", "HEAD")
+    points = first.get("points", []) if blocked and first else to_solve(run, state)
+    head = git(state["repo"], "rev-parse", "HEAD")
     prepare_output(run, tasks=[task])  # a run started by an older version does not ignore the new records yet
     more, why = {"head": head, "points": points}, blocked_reason(reason) if blocked else ""
+    if blocked and first:  # the reason to show is that of the attempt that was made
+        task["run"] = first.get("cmd", "")
+        return answer(run, state, task, attempt(run, state, task, timeout, why, last=True, more={**more, "closed": why}, after=first))
     dirty = [] if blocked else edited(state)
     if not blocked and not dirty:
         if (run / f"logs/{FIX}-parked.patch").is_file():
@@ -155,4 +169,4 @@ def gate_fix(run, timeout, exempt, blocked, reason, message, seen):
     elif failed:
         task["known"] = {"result": "proven", "reason": f"the suite failed at {head[:7]}",
                          "exit": suite.get("exit"), "seconds": suite.get("seconds")}
-    return answer(run, state, task, attempt(run, state, task, timeout, why, last=True, more=more))
+    return answer(run, state, task, attempt(run, state, task, timeout, why, last=bool(first or why), more=more))

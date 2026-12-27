@@ -8,7 +8,7 @@ from vafer_delivery import at_work, changed, declared, few, git, has_text, recor
 from vafer_fix import TITLE, edited, notes, to_solve
 from vafer_lock import Refuse
 from vafer_plan import criterion_texts, read_text
-from vafer_run import check_ready, command, correction, current_inputs, ledger, left_behind, load, proofs, task_groups
+from vafer_run import check_ready, command, correction, current_inputs, failed_once, ledger, left_behind, load, proofs, task_groups
 from vafer_workspace import FIX, output_dir, prepare_output
 
 BRIEFS = Path(__file__).resolve().parents[1] / "briefs"
@@ -37,6 +37,12 @@ def bullets(lines) -> str:
     return "".join(f"\n- {line}" for line in lines)
 
 
+def second(run, tid, failed, debug="") -> str:
+    """The part of a brief for a second attempt. debug is the file for the cause, if it has one of its own."""
+    return render("retry", {"reason": failed.get("reason") or "no reason recorded", "log": place(run / f"logs/{tid}.log"),
+                            "debug": debug})
+
+
 def implement(run, state, task, shared):
     tid, groups, history = task["id"], task_groups(run, state), ledger(run)
     if tid in groups["done"]:
@@ -44,9 +50,7 @@ def implement(run, state, task, shared):
     check_ready(run, state, task, groups, history)
     if other := sorted(set(changed(state["repo"])) - set(task["files"])):
         raise Refuse(f"{tid} does not declare these changed files: " + ", ".join(other[:10]))
-    retry = render("retry", {"reason": history[tid][-1].get("reason") or "no reason recorded",
-                             "log": place(run / f"logs/{tid}.log"),
-                             "debug": place(run / f"logs/{tid}-debug.md")}) if tid in groups["failed"] else ""
+    retry = second(run, tid, history[tid][-1], place(run / f"logs/{tid}-debug.md")) if tid in groups["failed"] else ""
     return "implement", {
         **shared, "goal": state.get("goal", ""), "consumes": "; ".join(task.get("consumes", [])),
         "produces": "; ".join(task.get("produces", [])), "run_line": task["run"], "retry": retry,
@@ -91,8 +95,10 @@ def fix(run, state, task, shared):
     points = to_solve(run, state)
     edited(state)
     prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the notes yet
+    first = failed_once(ledger(run))
     return "fix", {**shared, "items": bullets(points), "files": ", ".join(declared(state)), "notes": place(notes(run)),
-                   "gate": command(state, run, "gate", "--fix")}
+                   "retry": second(run, FIX, first) if first else "", "gate": command(state, run, "gate", "--fix"),
+                   "blocked": command(state, run, "gate", '--fix --blocked --reason "<sentence>"')}
 
 
 ROLES = {"implement": implement, "check": check, "review": review, "fix": fix}

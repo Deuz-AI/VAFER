@@ -278,6 +278,20 @@ class OneCorrection(Processes, fixes.FixCase):
                 self.assertEqual(self.log_of("--format=%H", f"{self.old}..HEAD"), [entry["commit"]])
                 self.assertEqual(build.git(self.repo, "show", "HEAD:price.py") + "\n", fixes.NET_FIXED)
 
+    def test_the_end_of_a_correction_waits_for_a_failing_attempt_and_ends_it(self):
+        for second, entries, tree in ((("--fix",), 1, "M"), (("--fix", "--blocked", "--reason", "the agent ended"), 2, "")):
+            with self.subTest(len(second)):
+                self.again()
+                self.ready_to_fix(fixes.NET_FIXED.replace("max(0,", "max(1,"))
+                one = self.held("--fix")
+                two = self.begin_waiting("gate", self.run, *second)
+                self.go("with", "without")
+                results = [self.result(child) for child in (one, two)]
+                self.assertEqual([code for code, _ in results], [1, 1], results)
+                self.assertEqual(len({out["results"][0]["reason"] for _, out in results}), 1)
+                self.assertEqual([e.get("final", False) for e in self.ledger()[2:]], [False, True][:entries])
+                self.assertEqual(build.git(self.repo, "status", "--porcelain")[:1], tree)
+
     def test_a_correction_whose_gate_died_after_the_commit_is_recorded(self):
         self.ready_to_fix()
         self.go("with", "without")
