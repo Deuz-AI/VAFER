@@ -633,6 +633,21 @@ class Launchers(briefs.BriefCase):
         self.small(build.block("T1"))
         line = self.shown(str(Path(sys.executable)))[0]
         self.write("src/t1.py", "x = 1\n")
+        self.run_in_every_shell(line, b'"passed": ["T1"]')
+        self.assertEqual(len(self.ledger()), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    @unittest.skipIf(" " in sys.executable, "PowerShell does not run a quoted path")
+    def test_the_command_of_the_workflow_works_in_every_shell(self):
+        self.small(build.block("T1"))
+        args = {"plan": str(self.run / "plan.md"), "repo": str(self.repo), "run": str(self.run), "script": str(build.SCRIPT),
+                "python": str(Path(sys.executable))}
+        played = subprocess.run(["node", str(build.HARNESS), str(build.WORKFLOW), json.dumps({"args": args, "start": None})],
+                                capture_output=True, check=True)
+        prompt = json.loads(played.stdout)["calls"][0]["prompt"]
+        self.run_in_every_shell(re.search(r"^Command: (.+)$", prompt, re.M)[1], b'"ok": true')
+
+    def run_in_every_shell(self, line, expected):
         shells = {"cmd.exe": os.name == "nt" and line, "sh": os.name != "nt" and line}
         if powershell := shutil.which("powershell"):
             shells["PowerShell"] = [powershell, "-NoProfile", "-NonInteractive", "-Command", line]
@@ -643,8 +658,7 @@ class Launchers(briefs.BriefCase):
                 with self.subTest(name):
                     out = subprocess.run(command, shell=isinstance(command, str), cwd=self.repo, capture_output=True, timeout=60,
                                          stdin=subprocess.DEVNULL)
-                    self.assertEqual((out.returncode, b'"passed": ["T1"]' in out.stdout), (0, True), out)
-        self.assertEqual(len(self.ledger()), 1)
+                    self.assertEqual((out.returncode, expected in out.stdout), (0, True), out)
 
 
 class Texts(unittest.TestCase):

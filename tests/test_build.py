@@ -661,6 +661,19 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn('py -3 "C:/s/vafer_build.py" ', call["prompt"])
         self.assertIn('--python "py -3"\n', played["calls"][0]["prompt"])
 
+    def test_a_launcher_path_has_forward_slashes_and_quotes_only_around_a_space(self):
+        plain, spaced = "C:/Python315/python.exe", "C:/my folder/python.exe"
+        for given, shown in (("C:\\Python315\\python.exe", plain), (plain, plain), ("C:\\Python315\\python.exe -X utf8", plain + " -X utf8"),
+                             ("C:\\my folder\\python.exe", f'"{spaced}"'), (f'"{spaced}"', f'"{spaced}"'),
+                             ('"C:\\my folder\\python.exe" -X utf8', f'"{spaced}" -X utf8'), (f'"{plain}"', plain), ("py -3", "py -3")):
+            with self.subTest(given):
+                played = self.play(args={**ARGS, "python": given})
+                command = shown + ' "C:/s/vafer_build.py" '
+                for call in played["calls"]:
+                    self.assertIn("\n" + command, call["prompt"].replace("\nCommand: ", "\n"))
+                self.assertEqual(played["result"]["status"], command + 'status "C:/r/run"')
+                self.assertIn('--python "' + shown.replace('"', "") + '"\n', played["calls"][0]["prompt"])
+
     def test_a_failed_gate_gets_one_fresh_agent(self):
         played = self.play(gateFails={"T1": 1}, stray=["src/t1.py", "notes.txt"])
         self.assertEqual(played["result"]["stray"], ["notes.txt"])  # a declared file is not stray

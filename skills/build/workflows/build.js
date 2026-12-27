@@ -19,7 +19,13 @@ if (missing.length) return { ok: false, workflow_ok: false, error: 'missing args
 const L = A.limits || {} // task cap for smoke tests
 const slash = (x) => String(x).replace(/\\/g, '/').replace(/\/$/, '')
 const [plan, repo, run, script] = [A.plan, A.repo, A.run, A.script].map(slash)
-const py = A.python || 'python'
+// Like launcher() in vafer_build.py: a path, alone or before options, gets forward slashes and only for a space quotes.
+const launcher = (text) => {
+  const [, quoted, plain, options] = /^(?:"([^"]+)"|(.*?))((?:\s+-\S.*)?)$/s.exec(String(text).trim())
+  const path = (quoted || plain).replace(/"/g, '').replace(/\\/g, '/')
+  return (path.includes('/') && /\s/.test(path) ? `"${path}"` : path) + options
+}
+const py = launcher(A.python || 'python')
 const say = (tr, en) => /^(tr(?:-|$)|t[uü]rk)/i.test(A.language) ? tr : en
 const short = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 50)
 const heading = 'VAFER · ' + say('Plandan Teslime', 'Build & Verify')
