@@ -19,6 +19,7 @@ Read the spec, the plan, stat.txt and diff.patch, and open the changed files whe
 
 The script could not prove these tests alone. Read each one and decide whether it would fail if the behaviour were wrong:{{weak}}
 These tasks were built without a run that proves their test. Check the reason given:{{exempt}}
+The test runs of these tasks left files that no task declares. They are in {{run}}/logs/<id>-left. Decide for each whether it belongs in the branch, and report one that is missing there as a finding on the changed line that needs it:{{left}}
 
 ## 3. Write {{run}}/review.json
 

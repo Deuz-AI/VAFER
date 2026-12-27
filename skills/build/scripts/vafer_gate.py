@@ -6,13 +6,11 @@ import json
 import os
 import shutil
 
-from vafer_delivery import changed, git, git_run, ignored, payload, record
+from vafer_delivery import changed, few, git, git_run, ignored, payload, record, tidy
 from vafer_plan import read_text
-from vafer_proof import check, park, patient, unstage
+from vafer_proof import check, on_disk, park, put, unstage
 from vafer_run import Refuse, branch_of, check_ready, current_inputs, ledger, load, task_groups
-from vafer_verify import run_cmd, test_result
-
-TAIL = 30
+from vafer_verify import TAIL, patient, run_cmd, test_result
 
 
 def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason="", message=None):
@@ -51,8 +49,9 @@ def blocked_reason(reason) -> str:
 def answer(state, task, entry):
     """What gate prints for one recorded attempt."""
     ids, good = [task["id"]], entry["status"] != "fail"
-    return (0 if good else 1), {"ok": good, "results": [entry], "failed": [] if good else ids,
-                                "passed": ids if entry["status"] == "pass" else [],
+    return (0 if good else 1), {"ok": good, "results": [{k: v for k, v in entry.items() if k != "left"}],
+                                "failed": [] if good else ids, "passed": ids if entry["status"] == "pass" else [],
+                                "left": few(entry.get("left", [])),
                                 "stray": sorted(set(changed(state["repo"])) - set(task["files"]))}
 
 
@@ -69,6 +68,7 @@ def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
     can simply run again."""
     log = run / "logs" / f"{task['id']}.log"
     commit = proof = None
+    left = []  # what the commands of this attempt left behind; it is moved out of the tree at once
     if blocked:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("Implementer blocked. No test or commit attempted.\n", encoding="utf-8")
@@ -76,10 +76,11 @@ def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
     else:
         before = snapshot(state, task)
         code, seconds = run_cmd(task.get("lines") or task["run"], state["repo"], log, timeout)
+        left += tidy(state["repo"], run, task["id"])
         outcome = test_result(log, code)
         reason = ("no tests discovered" if outcome == "INCOMPLETE" else "timeout" if code is None else f"exit {code}")
         if outcome == "PASS":
-            commit, reason, proof = prove_and_commit(run, state, task, timeout, log, before, seconds)
+            commit, reason, proof = prove_and_commit(run, state, task, timeout, log, before, seconds, left)
     patch = ""
     if last and not commit:
         try:
@@ -89,7 +90,8 @@ def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
     entry = {"task": task["id"], "status": "pass" if commit else "fail",
              "result": outcome if commit or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": task["run"],
              "exit": code, "seconds": seconds, "fingerprint": state["fingerprint"],
-             **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {}), **(more or {})}
+             **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {}),
+             **({"left": sorted(set(left))} if left else {}), **(more or {})}
     keep(run, state, entry)
     return {**entry, "log": str(log), **({"patch": patch} if patch else {}),
             **({} if commit else {"tail": "\n".join(read_text(log).splitlines()[-TAIL:])})}
@@ -102,7 +104,7 @@ def snapshot(state, task):
     return payload(repo, task["files"], changed(repo), git(repo, "rev-parse", "HEAD"))
 
 
-def prove_and_commit(run, state, task, timeout, log, before, seconds):
+def prove_and_commit(run, state, task, timeout, log, before, seconds, left):
     """After a test that passed. Returns (commit, reason, proof); there is a reason when there is no commit."""
     repo = state["repo"]
     if before != snapshot(state, task):
@@ -111,38 +113,49 @@ def prove_and_commit(run, state, task, timeout, log, before, seconds):
     mine = [f for f in task["files"] if f in now]
     if hidden := [f for f in ignored(repo, task["files"]) if Path(repo, f).exists()]:
         return None, "git ignores these declared files, so the commit would lack them: " + ", ".join(hidden), None
-    proof = check(repo, run, task, seconds, timeout) if mine else None
+    proof = check(repo, run, task, seconds, timeout, left) if mine else None
     if before != snapshot(state, task):
         raise Refuse("task files or HEAD changed during the run without the change")
     if not mine:
         return None, "the Run line passed but no declared file changed", None
     if proof["result"] == "vacuous":
         return None, proof["reason"], proof
-    return *commit_task(run, state, task, timeout, log, before), proof
+    return *commit_task(run, state, task, timeout, log, before, left), proof
 
 
-def commit_task(run, state, task, timeout, log, before):
+def commit_task(run, state, task, timeout, log, before, left):
     """Commit the task's changed files. Returns (commit, reason), one of them None. A hook may rewrite them once, as a
     formatter does: then the test has to pass on what the hook wrote. Until it has, the branch stays where it was and the
-    edits stay in the tree, so a gate killed in between can simply run again."""
+    edits stay in the tree, so a gate killed in between can simply run again. What a hook rewrites without a change to the
+    commit gets its tested version back, and a new file of its own is moved aside."""
     repo, names, head = state["repo"], list(dict.fromkeys(task["files"])), before[0]
     for last in (False, True):
-        now = set(changed(repo))
+        now, tested = set(changed(repo)), {name: on_disk(Path(repo, name)) for name in names}
         made, reason = commit_files(repo, [f for f in names if f in now], task.get("message") or f"{task['id']}: {task['title']}", log)
-        if made and not reason:
-            return made, None
+        foreign = not made and set(changed(repo)) - set(names)  # a hook that refuses over a file of its own is no formatter
+        own = made and not set(filter(None, git(repo, "diff", "--name-only", "--no-renames", "-z", head, made).split("\0"))) - set(names)
+        try:
+            left += tidy(repo, run, task["id"])
+            if made and not reason:
+                put_tested(repo, tested)
+                return made, None
+        except (OSError, ValueError):
+            if own:  # without its record the commit would block the next try
+                move_branch(repo, made, head, names)
+            raise
         if made:
-            if set(filter(None, git(repo, "diff", "--name-only", "--no-renames", "-z", head, made).split("\0"))) - set(names):
+            if not own:
                 return None, reason
             unstage(repo, names)
-            on_disk = not set(changed(repo)).intersection(names)
+            same = not set(changed(repo)).intersection(names)
             move_branch(repo, made, head, names)
             reason = "a commit hook changed the tested files"
-            if not on_disk:
+            if not same:
                 return None, reason + " in the commit alone"
-        if last or set(changed(repo)) - set(names) or (rewritten := snapshot(state, task)) == before:
+        if last or foreign or set(changed(repo)) - set(names) or (rewritten := snapshot(state, task)) == before:
             return None, reason
         code, _ = run_cmd(task.get("lines") or task["run"], repo, log, timeout)
+        left += tidy(repo, run, task["id"])
         if test_result(log, code) != "PASS":
             return None, "the test does not pass on the files as a commit hook rewrote them: " + ("timeout" if code is None else f"exit {code}")
         if rewritten != snapshot(state, task):
@@ -150,6 +163,14 @@ def commit_task(run, state, task, timeout, log, before):
         if made:
             move_branch(repo, head, made, names)
             return made, None
+
+
+def put_tested(repo, tested):
+    """Give the files back the versions that were tested, where they differ from them."""
+    root = Path(repo).resolve()
+    for name, version in tested.items():
+        if on_disk(root / name) != version:
+            patient(lambda: put(root, root / name, version))
 
 
 def move_branch(repo, old, new, names):

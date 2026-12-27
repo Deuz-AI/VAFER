@@ -22,6 +22,7 @@ It writes diff.patch and stat.txt into {{run}}, runs the whole test suite and pr
 - Is each point solved in the code, and is there a test that would fail without the solution? Where the notes reject a point, check the reason against the code and decide.
 - Read the corrected functions and their callers. Did anything break that worked before?
 - The script could not prove the correction by itself. Decide whether its reason holds, and record that under proof as R1: {{weak}}
+- Its test runs left files that no task declares, now in {{run}}/logs/R1-left. Decide whether one belongs in the branch: {{left}}
 
 ## 3. Write {{run}}/review.json
 

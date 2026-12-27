@@ -31,13 +31,13 @@ When the test command passes, run the gate once, from the working tree:
 
     {{gate}}
 
-It runs your test, runs it again without your change and commits your files. That can take several minutes. Give your shell tool its longest timeout, or run the command in the background and wait for it to end.
+It runs your test, runs it again without your change and commits your files. That can take several minutes. Give your shell tool its longest timeout, or run it in the background and wait.
 
 When `git log` shows that commit messages here follow a fixed form, add `--message "<message in that form>"`. Write sentences and messages without double quotes, backticks and dollar signs: a shell acts on those.
 
 - Exit 0: the task is committed. Change nothing more and report pass.
 - Exit 1: this attempt failed and is recorded. Stop and report fail with the printed reason.
-- Exit 2: the gate refused and recorded nothing. If the message names a file you created by accident, delete that file and run the gate again. Otherwise stop and report refused with the message.
+- Exit 2: the gate refused and recorded nothing. If the message names a file that you or your own test run wrote by accident, delete it and run the gate again. Otherwise stop and report refused with the message.
 
 If something stops you earlier, such as a change that is needed outside your files, record it with this command and report fail with the same sentence:
 

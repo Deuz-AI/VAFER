@@ -4,10 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from vafer_delivery import changed, git, has_text, interrupted, record
-from vafer_fix import TITLE, declared, edited, notes, to_solve
+from vafer_delivery import changed, declared, few, git, has_text, interrupted, record
+from vafer_fix import TITLE, edited, notes, to_solve
 from vafer_plan import criterion_texts, read_text
-from vafer_run import Refuse, check_ready, command, correction, current_inputs, ledger, load, proofs, task_groups
+from vafer_run import Refuse, check_ready, command, correction, current_inputs, ledger, left_behind, load, proofs, task_groups
 from vafer_workspace import FIX, output_dir, prepare_output
 
 BRIEFS = Path(__file__).resolve().parents[1] / "briefs"
@@ -74,14 +74,16 @@ def review(run, state, task, shared):
     titles, history = {FIX: TITLE, **{t["id"]: t["title"] for t in state["tasks"]}}, ledger(run)
     proof = proofs(run, state, task_groups(run, state)["done"])
     shared = {**shared, "package": command(state, run, "package")}
+    left = {tid: ", ".join(few(names)) for tid, names in left_behind(history).items()}
     fix, made = history.get(FIX, [{}])[-1], correction(state, history)
     corrected = made["commit"] if made else fix.get("head") if fix.get("status") == "rejected" else None
     if corrected == git(state["repo"], "rev-parse", "HEAD"):
         return "recheck", {**shared, "commit": made["commit"] if made else "", "items": bullets(fix.get("points", [])),
                            "notes": place(notes(run)) if has_text(notes(run)) else "",
+                           "left": left.get(FIX, ""),
                            "weak": proof["weak"].get(FIX) or proof["exempt"].get(FIX, "")}
-    return "review", {**shared, **{key: bullets(f"{tid} {titles[tid]}: {reason}" for tid, reason in proof[key].items())
-                                   for key in ("weak", "exempt")}}
+    return "review", {**shared, **{key: bullets(f"{tid} {titles[tid]}: {reason}" for tid, reason in values.items())
+                                   for key, values in (("weak", proof["weak"]), ("exempt", proof["exempt"]), ("left", left))}}
 
 
 def fix(run, state, task, shared):

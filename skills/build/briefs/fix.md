@@ -23,11 +23,11 @@ Run the gate once, from the working tree, also when you rejected every point:
 
     {{gate}}
 
-It runs the tests of each task whose files you changed, or the whole suite if that had failed, runs them again without your correction and makes one commit. That can take several minutes. Give your shell tool its longest timeout, or run the command in the background and wait for it to end.
+It runs the tests of each task whose files you changed, or the whole suite if that had failed, runs them again without your correction and makes one commit. That can take several minutes. Give your shell tool its longest timeout, or run it in the background and wait.
 
 - Exit 0: the correction is recorded. Change nothing more and report pass.
 - Exit 1: the correction failed. It is saved beside the logs and taken out of the tree. Stop and report fail with the printed reason.
-- Exit 2: the gate refused and recorded nothing. If the message names a file you created by accident, delete that file and run the gate again. Otherwise stop and report refused with the message.
+- Exit 2: the gate refused and recorded nothing. If the message names a file that you or your own test run wrote by accident, delete it and run the gate again. Otherwise stop and report refused with the message.
 
 For a point that no test can notice, such as a wrong sentence in a document, add `--exempt "<reason>"` to the command. The next reviewer judges that reason.
 When `git log` shows that commit messages follow a fixed form, add `--message "<message in that form>"`. Write reasons and messages without double quotes, backticks and dollar signs: a shell acts on those.

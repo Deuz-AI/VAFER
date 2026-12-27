@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from vafer_delivery import DIFF, changed, git, has_text
+from vafer_delivery import DIFF, changed, declared, git, has_text
 from vafer_gate import answer, attempt, blocked_reason, check_message, keep
 from vafer_plan import criterion_texts, norm_path, read_text
 from vafer_run import Refuse, correction, is_ancestor, ledger, load, task_groups
@@ -100,10 +100,6 @@ def edited(state) -> list:
     if stray := [name for name in dirty if name not in declared(state)]:
         raise Refuse("no task declares these changed files: " + ", ".join(stray[:10]))
     return dirty
-
-
-def declared(state) -> list:
-    return list(dict.fromkeys(name for task in state["tasks"] for name in task["files"]))
 
 
 def notes(run) -> Path:

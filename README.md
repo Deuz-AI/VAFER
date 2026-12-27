@@ -145,6 +145,8 @@ After a task's test passes, the gate puts the task's non-test files back to thei
 
 The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is interrupted, the next `start`, `gate` or `package` puts the files back first.
 
+A test run or a commit hook can write files that no task declares and `.gitignore` does not cover, such as a coverage report or a failure screenshot. The gate moves new ones to `logs/T1-left/` in the run folder and goes on without them, and `package` moves those of the suite to `logs/suite-left/`. `status` and the card name them, and the reviewer checks whether one belongs in the branch. A file that was there before stays where it is and stops the gate.
+
 `status` also writes `card.md`, the summary to show the user and to paste into a pull request. Ask for a translation if you want one. It has one row per requirement with the tasks, the result without the change, the commits and the reviewer's evidence. Everything still open follows below the table.
 
 ```markdown
@@ -155,7 +157,7 @@ The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is i
 | **AC1** An empty report has only the header. | T1 Write the header | the test fails | `1a2b3c4` | tests/test_export.py:12 checks the empty header |
 ```
 
-To check changes outside Build, ask VAFER to verify them. It runs the relevant tests first. Ask for a project-wide check to run the full suite. Each scope gets its own report and log.
+To check changes outside Build, ask VAFER to verify them. It runs the relevant tests first. Ask for a project-wide check to run the full suite. The check adds no file to your project unless you want a record.
 
 <details>
 <summary><b>Review format and standalone verification command</b></summary>
@@ -175,10 +177,13 @@ The reviewer writes `review.json` after `package`. Copy the full commit ID from 
 You can also run a trusted test command directly.
 
 ```sh
+python skills/verify/scripts/vafer_verify.py . --command "python -m unittest discover -s tests -p test_verify.py"
 python skills/verify/scripts/vafer_verify.py . .vafer/build/example-verify/targeted --command "python -m unittest discover -s tests -p test_verify.py"
 ```
 
-A standalone result covers the selected command only. Omitting the command records INCOMPLETE. Runner output that explicitly reports zero tests also blocks a pass for supported formats. Custom test commands must signal failure with a nonzero exit code. Verify never infers a test count from an exit code.
+The first form writes no file and prints the end of the output as `tail`. The second keeps the log and `verify.json` in the folder. A standalone result covers the selected command only. Without a command it is INCOMPLETE.
+
+A run that executed no test is INCOMPLETE too, even on exit zero: none was found, none matched the filter or all were skipped. Verify reads this from the summaries of unittest, pytest, cargo, node, jest, vitest, mocha, go, dotnet, maven, rspec, phpunit, deno and ctest. One executed test is enough, so an empty package in a monorepo does no harm. Any other output is judged by its exit code, so custom test commands must signal failure with a nonzero one. A plain `go test` does not tell when every test skipped itself.
 
 </details>
 
@@ -339,12 +344,12 @@ The times and the vafer:eval agent counts are estimates for the current versions
 | `lint <plan>` | Checks plan format, spec coverage and complete signatures. The flag `ignored-file` names a file that `.gitignore` covers, since no commit would hold it. Prints the tasks in build order, `mode` (`session` for up to three tasks, `workflow` for more) and the expected agents and minutes. |
 | `start <run> <plan> <repo>` | Refuses a dirty tree and a git without a known author, creates the run branch and skips tasks the ledger shows as passed. When a run was cut off, it goes on with the unfinished edits of the next task. `--python "py -3"` sets the launcher that the briefs print. |
 | `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
-| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
+| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. `left` names new files that the test or a hook left behind, now in `logs/T1-left/`. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
 | `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
 | `gate <run> --fix` | Tests and commits the one correction after a review with open points, as `R1`. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. A failed correction moves to `logs/R1-parked.patch`. |
 | `doctor <run>` or `finish <run>` | Two names for one inventory: the current branch, `run_branch`, `from` (the branch the run left), worktrees, ignored directories, active changes and recorded events. All files stay in place. |
-| `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt. Each new package requires a fresh review of its HEAD. |
-| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `patches` names the saved edits of parked tasks and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
+| `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt, and as `left` the files that the suite left behind. Each new package requires a fresh review of its HEAD. |
+| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `patches` names the saved edits of parked tasks, `left` the files that test runs left behind and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`
 

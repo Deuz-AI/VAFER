@@ -130,11 +130,11 @@ class VerdictTest(ProofCase):
                 proof.check(str(self.repo), self.run, task, seconds, timeout)
                 self.assertEqual(ran.call_args.args[3], expected)
 
-    def test_an_undeclared_file_left_by_the_second_run_is_refused(self):
-        self.price(REAL.replace("self.assert", "net(50) == 50 and open('left behind.txt', 'w').close()\n        self.assert"))
+    def test_a_tracked_file_changed_by_the_second_run_is_refused(self):
+        self.price(REAL.replace("self.assert", "net(50) == 50 and open('README.md', 'w').close()\n        self.assert"))
         code, out = self.gate()
-        self.assertEqual(code, 2, out)
-        self.assertIn("left behind.txt", out["error"])
+        self.assertEqual((code, out.get("error")),
+                         (2, "the test changed files outside its task when it ran without the change: README.md"), out)
         self.assertEqual((self.repo / "price.py").read_text(encoding="utf-8"), NEW)
         self.assertFalse((self.run / "ledger.jsonl").exists())
         self.assertFalse((self.run / "removed.json").exists())

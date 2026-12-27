@@ -6,13 +6,19 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 from vafer_workspace import FIX, output_dir, prepare_output
 from pathlib import Path
+
+TAIL = 30  # the lines of output that a report repeats
+
 
 def run_cmd(cmd, cwd, log: Path, timeout: int):
     """Run cmd through the shell with output to log; return (exit code or None on timeout, seconds).
@@ -20,51 +26,162 @@ def run_cmd(cmd, cwd, log: Path, timeout: int):
     cmds = [cmd] if isinstance(cmd, str) else cmd
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_bytes(f"$ {' && '.join(cmds)}\n".encode("utf-8"))
+    with open(log, "ab") as fh:
+        return run_into(fh, cmds, cwd, timeout)
+
+
+def run_into(fh, cmds, cwd, timeout: int):
+    """What run_cmd does, with the output going to an open file."""
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
     start = time.monotonic()
-    with open(log, "ab") as fh:
-        for line in cmds:
-            p = subprocess.Popen(line, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 env=env, start_new_session=os.name != "nt")
-            try:
-                code = p.wait(timeout=max(0, start + timeout - time.monotonic()))
-            except subprocess.TimeoutExpired:  # kill the whole process tree; a timeout is a fail
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
-                else:
-                    os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
-                code = None
-            if code != 0:
-                break
+    for line in cmds:
+        p = subprocess.Popen(line, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=env, start_new_session=os.name != "nt")
+        try:
+            code = p.wait(timeout=max(0, start + timeout - time.monotonic()))
+        except subprocess.TimeoutExpired:  # kill the whole process tree; a timeout is a fail
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            code = None
+        if code != 0:
+            break
     return code, round(time.monotonic() - start, 1)
 
 
-EMPTY = re.compile(r"^\s*(?:Ran 0 tests?\b|no tests? (?:ran|found|collected|discovered)\b|"
-                   r"collected 0 items?\b|# tests 0\b|0 passing\b)", re.I | re.M)
+def patient(step):
+    """Windows refuses to touch a file while a dying test process or a scanner still holds it."""
+    for wait in (0.1, 0.2, 0.4, 0.8, 1.5, None):
+        try:
+            return step()
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
-CARGO = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;", re.M)
+def remove_empty(folder, root):
+    """Remove this folder and those above it below root, as far as they are empty. Git keeps no empty folder, and Python
+    would import one as a package."""
+    for path in (folder, *folder.parents):
+        if path == root:
+            return
+        try:
+            path.rmdir()
+        except OSError:
+            return
+
+
+def set_aside(repo, names, folder) -> list:
+    """Move these files of the project into folder, each under its relative path and in place of an earlier copy, and
+    remove the folders that are empty then. Returns the files moved. Refuses with the name of one that cannot be moved."""
+    root, moved = Path(repo).resolve(), []
+    for name in names:
+        path, target = root / name, folder / name
+
+        def move():
+            for spot in (target, *target.parents):
+                if spot == folder:
+                    break
+                if spot.is_symlink() or spot.is_file():  # an earlier copy, or a file where a folder has to be now
+                    make_writable(spot)
+                    spot.unlink()
+            if target.is_dir():
+                for item in target.rglob("*"):
+                    make_writable(item)
+                shutil.rmtree(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(path, target)
+        try:
+            if path.parent.resolve() != path.parent:
+                raise OSError("its folder is a link")
+            if not os.path.lexists(path):  # a process that was still ending has removed it
+                continue
+            patient(move)
+        except OSError as exc:
+            raise ValueError(f"cannot move {name}, which a command left behind, out of the project: {exc}") from exc
+        moved.append(name)
+        remove_empty(path.parent, root)
+    return moved
+
+
+def make_writable(path):
+    if not path.is_symlink():
+        path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
+
+
+# How test runners sum up a run: the summary, the numbers in it that count executed tests, and those of skipped tests
+# among them. A word in place of a number stands for one test, no pattern for none. A summary starts its line, so a
+# sentence that quotes one is none.
+SUMMARIES = [(re.compile(line, re.M), ran, skipped) for line, ran, skipped in (
+    # nothing found or nothing matching, in the words of many runners
+    (r"^[ \t]*(?i:no tests? (?:ran|found|collected|discovered)|collected 0 items?|Ran 0 tests?)\b", None, None),
+    (r"^running 0 tests?[ \t]*$", None, None),  # cargo
+    (r"^No (?:test files found, exiting|tests executed!|tests were found!!!|examples found\.)", None, None),
+    (r"^No test (?:matches the given testcase filter|is available in)\b", None, None),  # dotnet
+    (r"^(?:\[\w+\] +)?(?:No tests to run|Tests are skipped)\.", None, None),  # maven
+    (r"^\?[ \t]+\S+[ \t]+\[no test files\]", None, None),  # go
+    (r"^(?:=+ )?\d+(?:/\d+)? tests? collected\b.* in [\d.]+s\b", None, None),  # pytest --collect-only
+    # unittest, where the parts of a test count as skipped too
+    (r"^[ \t]*Ran \d+ tests? (?:in|across) .*(?:\s+^(?:OK|FAILED)\b.*)?", r"Ran (\d+)", r"skipped=(\d+)"),
+    # pytest
+    (r"^(?:=+ )?(?=.*\b\d+ (?:passed|failed|skipped|deselected|xfailed|xpassed)\b)\d+ [a-z]+(?: [a-z]+)?"
+     r"(?:, \d+ [a-z]+(?: [a-z]+)?)* in [\d.]+s\b", r"(\d+) (?:passed|failed|xfailed|xpassed)\b", None),
+    # cargo
+    (r"^test result: (?:ok|FAILED)\. \d+ passed; \d+ failed;", r"(\d+) (?:passed|failed)", None),
+    # jest, vitest
+    (r"^Tests: +(?:0 total|(?:\d+ (?:failed|skipped|todo|passed), )+\d+ total)$", r"(\d+) (?:passed|failed)", None),
+    (r"^ +Tests  +(?:no tests$|\d+ (?:failed|expected fail|passed|skipped|todo)\b.*\(\d+\)$)",
+     r"(\d+) (?:passed|failed|expected fail)\b", None),
+    # node
+    (r"^[ \t]*(?:ℹ|#)[ \t]+(?:tests[ \t]+0|pass[ \t]+\d+|fail[ \t]+[1-9]\d*)$", r"(?:pass|fail)[ \t]+(\d+)", None),
+    # mocha
+    (r"^[ \t]*(?:\d+ passing|[1-9]\d* failing)\b(?: \(\w+\))?$", r"(\d+) ", None),
+    # go
+    (r"^ok[ \t]+\S+[ \t]+(?:\(cached\)|[\d.]+s\b).*", r"^(ok)(?!.*\[no tests to run\])", None),
+    # dotnet: one line per project, the detailed form, and its line of passed tests alone
+    (r"^(?:Passed|Failed|Skipped)! +- +Failed: .*", r"(?:Passed|Failed): +(\d+)", None),
+    (r"^Total tests: \d+(?:\n[ \t]+(?:Passed|Failed|Skipped): +\d+)*", r"tests: (\d+)", r"Skipped: +(\d+)"),
+    (r"^[ \t]*Passed: +\d+$", r"(\d+)", None),
+    # maven
+    (r"^(?:\[\w+\] +)?Tests run: \d+, .*", r"run: (\d+)", r"Skipped: (\d+)"),
+    # rspec
+    (r"^\d+ examples?, \d+ failures?\b.*", r"(\d+) examples?", r"(\d+) pending"),
+    # phpunit
+    (r"^OK \(\d+ tests?\b.*\)$", r"(\d+) tests?", None),
+    (r"^Tests: \d+, Assertions: .*", r"Tests: (\d+)", r"Skipped: (\d+)"),
+    # deno
+    (r"^(?:ok|FAILED) \| \d+ passed\b.*", r"(\d+) (?:passed|failed)", None),
+    # ctest
+    (r"^[ \t]*\d+/\d+ Test +#\d+: .*", r"^(?!.*\*\*\*(?:Skipped|Not Run)).*?(Test)", None),
+    (r"^\d+% tests passed, \d+ tests? failed out of 0$", None, None),
+)]
+
+
+def executed(output):
+    """The number of tests that ran, as the summaries in the output count them. None without a known summary."""
+    counts = []
+    for line, *patterns in SUMMARIES:
+        for found in line.finditer(output):
+            ran, skipped = (sum(int(n) if n.isdigit() else 1 for n in re.findall(p, found[0])) if p else 0 for p in patterns)
+            counts.append(ran - skipped if skipped <= ran else ran)  # more parts were skipped than there are tests
+    return sum(counts) if counts else None
+
+
+def judge(output, code):
+    """The result of a test command from its output and exit code. A runner can exit zero without running a single test."""
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output).replace("\r\n", "\n")
+    if code in (0, 5) and executed(output) == 0:
+        return "INCOMPLETE"
+    if re.search(r"^test result: .* [1-9]\d* failed;", output, re.M):  # cargo, inside a command that hides its exit code
+        return "FAIL"
+    return "PASS" if code == 0 else "FAIL"
 
 
 def test_result(log, code):
-    """A runner can exit zero without discovering a single test."""
-    output = log.read_bytes().decode("utf-8", "replace").partition("\n")[2]
-    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
-    targets = CARGO.findall(output)
-    if targets:
-        if code != 0 or any(int(failed) for _, failed, _ in targets):
-            return "FAIL"
-        return "PASS" if any(int(passed) for passed, _, _ in targets) else "INCOMPLETE"
-    if code == 0 and re.search(r"^running 0 tests?\s*$", output, re.M):
-        return "INCOMPLETE"
-    if code in (0, 5) and EMPTY.search(output):
-        return "INCOMPLETE"
-    ran, skipped = (sum(map(int, re.findall(found, output, re.M))) for found in  # one command can start several runs
-                    (r"^Ran (\d+) tests? in ", r"^OK \(skipped=(\d+)\)"))
-    if code == 0 and ran and ran == skipped:
-        return "INCOMPLETE"
-    return "PASS" if code == 0 else "FAIL"
+    return judge(log.read_bytes().decode("utf-8", "replace").partition("\n")[2], code)  # the first line is the command
 
 
 def read_record(path):
@@ -173,9 +290,39 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
             "dirty": dirty, "criteria": {"met": met, "total": len(ids)}}
 
 
+def without_folder(repo, scope, command, timeout):
+    """A check that leaves no file anywhere: its report has the end of the output in place of a log."""
+    report = {"scope": scope, "cmd": command, "repo": str(repo), "reasons": []}
+    if command.strip():
+        with tempfile.TemporaryFile() as fh:  # it is gone when its last user has ended, whatever happens here
+            code, seconds = run_into(fh, [command], repo, timeout)
+            fh.seek(0)
+            output = fh.read().decode("utf-8", "replace")
+        conclude(report, judge(output, code), code, seconds)
+        report["tail"] = "\n".join(output.splitlines()[-TAIL:])
+    else:
+        conclude(report)
+    report["ok"] = report["result"] == "PASS"
+    return (0 if report["ok"] else 1), report
+
+
+def conclude(report, result="INCOMPLETE", *ran):
+    """Enter the result, and the exit code and seconds of a command that ran."""
+    report["result"] = result
+    if not ran:
+        report["reasons"].append("no applicable test command found")
+        return
+    report["exit"], report["seconds"] = ran
+    if result != "PASS":
+        report["reasons"].append("no tests executed" if result == "INCOMPLETE" else
+                                 "timeout" if ran[0] is None else f"test command exited {ran[0]}")
+
+
 def standalone(repo, run, scope, command, timeout):
     if not repo.is_dir():
         raise ValueError("project folder not found")
+    if run is None:
+        return without_folder(repo, scope, command, timeout)
     run = output_dir(repo, run, standalone=True)
     if (run / "run.json").exists():
         raise ValueError("use build status for a Build run, choose another output folder")
@@ -192,27 +339,25 @@ def standalone(repo, run, scope, command, timeout):
     prepare_output(run, scope=scope)
     report = {"scope": scope, "cmd": command, "repo": str(repo), "reasons": []}
     if not command.strip():
-        report.update(result="INCOMPLETE", reasons=["no applicable test command found"])
+        conclude(report)
         if log.exists():
             report["previous_log"] = str(log)
     else:
         code, seconds = run_cmd(command, repo, log, timeout)
-        result = test_result(log, code)
-        report.update(result=result, exit=code, seconds=seconds, log=str(log))
-        if result != "PASS":
-            report["reasons"].append("no tests executed" if result == "INCOMPLETE" else
-                                     "timeout" if code is None else f"test command exited {code}")
+        conclude(report, test_result(log, code), code, seconds)
+        report["log"] = str(log)
     return save_report(run, report)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Verify changes outside a VAFER Build run.")
     parser.add_argument("repo", type=Path)
-    parser.add_argument("run", type=Path, help="folder for verify.json and logs")
+    parser.add_argument("run", type=Path, nargs="?",
+                        help="folder for verify.json and logs; without it nothing is written and the report has the end of the output")
     parser.add_argument("--scope", choices=("targeted", "full"), default="targeted")
     parser.add_argument("--command", default="", help="trusted test command chosen for this scope")
     parser.add_argument("--timeout", type=int, default=1800)
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()  # the folder may stand behind the options
     try:
         code, out = standalone(args.repo.resolve(), args.run, args.scope, args.command, args.timeout)
     except (OSError, ValueError) as exc:

@@ -131,6 +131,12 @@ def next_task(state, groups):
     return None
 
 
+def left_behind(history) -> dict:
+    """The files that the commands of the gate left behind, per task or correction, from all of its attempts."""
+    found = {tid: sorted({name for entry in entries for name in entry.get("left", [])}) for tid, entries in history.items()}
+    return {tid: names for tid, names in found.items() if names}
+
+
 def patches(run, state, parked) -> dict:
     """The saved edits per parked task or failed correction."""
     return {tid: str(path) for tid in parked if (path := run / "logs" / f"{tid}-parked.patch").is_file()}

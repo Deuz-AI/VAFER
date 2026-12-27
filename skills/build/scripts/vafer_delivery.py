@@ -9,6 +9,9 @@ import os
 import re
 import subprocess
 
+from vafer_verify import read_record, set_aside
+from vafer_workspace import prepare_output
+
 MARKER = "removed.json"  # there while a rerun without the change has project files swapped out
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")  # whatever the repo config
 
@@ -72,6 +75,11 @@ def git(repo, *args, raw=False, **more):
 
 def changed(repo, allowed=()) -> list:
     """Repo-relative paths that differ from HEAD or are untracked, minus ignored files and untracked bytecode."""
+    return [name for _, name in changes(repo, allowed)]
+
+
+def changes(repo, allowed=()) -> list:
+    """The same as (git's two letters, path); "??" stands for an untracked file."""
     check = git_run(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     if check.returncode:
         raise ValueError("git status failed, working tree state unknown")
@@ -80,10 +88,32 @@ def changed(repo, allowed=()) -> list:
     for entry in filter(None, parts):
         if entry[:2] == "??" and entry[3:] in allowed:
             continue
-        out += [entry[3:]] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
+        out += [(entry[:2], entry[3:])] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
         if entry[0] in "RC":  # a rename or copy is followed by its source path
-            out.append(next(parts, ""))
+            out.append((entry[:2], next(parts, "")))
     return out
+
+
+def declared(state) -> list:
+    """Every file that a task of the plan names."""
+    return list(dict.fromkeys(name for task in state["tasks"] for name in task["files"]))
+
+
+def tidy(repo, run, tid, before=()) -> list:
+    """Move the files that a command of this script left behind to logs/<tid>-left: untracked ones that no task declares
+    and that before, the changed files of the time before the command, does not name. Returns them.
+    The gate runs nothing while such a file is there, so it needs no before."""
+    state = read_record(run / "run.json")
+    kept = {*before, *declared(state)}
+    names = [name for letters, name in changes(repo) if letters == "??" and name not in kept]
+    if names:
+        prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the folder yet
+    return set_aside(repo, names, run / "logs" / f"{tid}-left")
+
+
+def few(names) -> list:
+    """The first five names and how many more there are."""
+    return [*names[:5], *([f"and {len(names) - 5} more"] if len(names) > 5 else [])]
 
 
 def ignored(repo, names) -> list:

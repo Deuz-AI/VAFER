@@ -20,7 +20,7 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
       the shorter brief that judges it.
   gate <run> --tasks T1 [--message "..."] [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
-      -> {ok, results, passed, failed, stray}. --blocked records a failed attempt without a test.
+      -> {ok, results, passed, failed, stray, left}. --blocked records a failed attempt without a test.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
       files as "<id>: <title>", or with the text after --message. A declared file that git ignores is a fail.
       Before the commit it runs the test again with the work files put back to HEAD
@@ -29,6 +29,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       proof: {result: proven|weak|exempt|vacuous, reason, exit, seconds}.
       results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?}], tail
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
+      left: new files that no task declares and that the test or a commit hook left behind, five of them and how many
+      more there are. They were moved to logs/<id>-left/, and the gate went on. Such a file that was there before, or a
+      tracked file outside the task that the test changed, is a refusal.
       When a commit hook rewrites the task's files, as a formatter does, the test runs once more on them before the commit
       counts. When git refuses the commit, the index is again what it was. The second failed attempt parks the task: its edits
       move to logs/<id>-parked.patch, which git apply restores, and its files go back to HEAD.
@@ -40,17 +43,19 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       returns to HEAD. With --exempt the proof is weak and the next review has to judge the reason. Nothing changed but
       logs/R1-notes.md written: status rejected, exit 0.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
-      uncommitted}, proof}. proof: {proven: [ids], weak: {id: reason}, exempt: {id: reason}, unrecorded: [ids]}.
+      uncommitted, left}, proof}. left: as in gate, moved to logs/suite-left/. proof: {proven: [ids], weak: {id: reason},
+      exempt: {id: reason}, unrecorded: [ids]}.
       Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
       range or a HEAD that does not descend from base. A failed suite still exits 0; status reports it.
   doctor <run> / finish <run>  -> read-only inventory of files, worktrees and events. branch is the one checked
       out now, run_branch that of the run and from the one start left, null when unknown. Like status they report files an
       interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
-      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, card}; to_fix: findings of severity high or
+      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, card}; to_fix: findings of severity high or
       medium, criteria and tests judged met false and a failed suite, 0 once the correction was used or while a task
       is open; patches: {id: file} of the parked tasks and a failed correction;
-      unrecorded: commits since base that the gate did not make. A weak task needs an entry under proof in review.json.
+      left: {id or suite: files that its commands left behind}; unrecorded: commits since base that the gate did not
+      make. A weak task needs an entry under proof in review.json.
       Exit 1 on FAIL or INCOMPLETE. Writes verify.json and card.md, the evidence for each requirement. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
 
@@ -66,13 +71,13 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_brief import cmd_brief
 from vafer_card import render
-from vafer_delivery import DIFF, changed, git, git_run, inspect_run, interrupted, pending_reviews, record
+from vafer_delivery import DIFF, changed, few, git, git_run, inspect_run, interrupted, pending_reviews, record, tidy
 from vafer_fix import cmd_fix, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
 from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, read_text
 from vafer_proof import restore
-from vafer_run import (Refuse, branch_of, current_inputs, is_ancestor, ledger, load, next_task, patches, proofs, task_groups,
-                       unrecorded)
+from vafer_run import (Refuse, branch_of, current_inputs, is_ancestor, ledger, left_behind, load, next_task, patches, proofs,
+                       task_groups, unrecorded)
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 from vafer_workspace import FIX, check_fresh_build, output_dir, pending_inputs, prepare_output
 
@@ -171,15 +176,16 @@ def cmd_package(run: Path, timeout: int):
         review.replace(run / "review.previous.json")
     before = changed(repo)
     code, seconds = run_cmd(state["suite"], repo, log, timeout)
+    left = tidy(repo, run, "suite", before)
     lines = [x for x in read_text(log).splitlines() if x.strip()]
     suite = {"head": head, "after_head": git(repo, "rev-parse", "HEAD"), "fingerprint": state["fingerprint"],
              "before": before, "result": test_result(log, code), "cmd": state["suite"], "exit": code,
              "seconds": seconds, "last_line": lines[-1] if lines else "",
-             "log": str(log), "uncommitted": changed(repo)}  # the suite ran on these too, not only on HEAD
+             "log": str(log), "uncommitted": changed(repo), "left": left}  # the suite ran on these too, not only on HEAD
     (run / "suite.json").write_text(json.dumps(suite, ensure_ascii=False), encoding="utf-8")
     return 0, {"ok": True, "head": head, "diff": str(run / "diff.patch"), "stat": str(run / "stat.txt"),
                "commits": int(git(repo, "rev-list", "--count", rng)),
-               "files": len(git(repo, "diff", "--name-only", rng).splitlines()), "suite": suite,
+               "files": len(git(repo, "diff", "--name-only", rng).splitlines()), "suite": {**suite, "left": few(left)},
                "proof": proofs(run, state, task_groups(run, state)["done"])}
 
 def cmd_status(run: Path):
@@ -224,10 +230,11 @@ def cmd_status(run: Path):
                 and (t["id"] in groups["done"] or not exempt_reason(t.get("proof")))]
     line += (f", {len(ac['met'])}/{ac['total']} criteria, {sum(tid != FIX for tid in proof['proven'])}/{len(testable)} tests proven"
              f", {verdict['result']}")
+    left = left_behind({**history, "suite": [suite]})
     report = {**verdict, "line": line, "to_fix": len(points), "proof": proof, **groups, "patches": patches(run, state, saved),
         "unrecorded": unrecorded(state, history), "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
-        "declined": declined, "interrupted": cut, "card": str(run / "card.md")}
+        "declined": declined, "interrupted": cut, "left": {tid: few(names) for tid, names in left.items()}, "card": str(run / "card.md")}
     prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the card yet
     texts = criterion_texts(read_text(state["spec"]) if Path(state.get("spec") or "").is_file() else "")
     card = render(state, report, texts, review, history, len(testable))

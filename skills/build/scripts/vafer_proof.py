@@ -18,9 +18,9 @@ import stat
 import time
 import warnings
 
-from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record
+from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record, tidy
 from vafer_plan import exempt_reason, read_text
-from vafer_verify import read_record, run_cmd, test_result
+from vafer_verify import patient, read_record, remove_empty, run_cmd, test_result
 from vafer_workspace import FIX, prepare_output
 
 TEST_FOLDERS = {"test", "tests", "__tests__", "testdata"}
@@ -62,17 +62,6 @@ def digest(version):
     return version and sha256(version[0]).hexdigest()
 
 
-def patient(step):
-    """Windows refuses to touch a file while a dying test process or a scanner still holds it."""
-    for wait in (0.1, 0.2, 0.4, 0.8, 1.5, None):
-        try:
-            return step()
-        except PermissionError:
-            if wait is None:
-                raise
-            time.sleep(wait)
-
-
 def on_disk(path):
     """(bytes, permission bits), or None when there is no file."""
     try:
@@ -87,13 +76,7 @@ def put(root, path, version):
         path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
     if version is None:
         path.unlink(missing_ok=True)
-        for folder in path.parents:  # git keeps no empty folder, and Python would import one as a package
-            if folder == root:
-                break
-            try:
-                folder.rmdir()
-            except OSError:
-                break
+        remove_empty(path.parent, root)
         return
     data, mode = version
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -375,9 +358,11 @@ def emptied_verdict(weak, names, log, code, seconds) -> dict:
     return {**weak, "reason": f"{weak['reason']}; with {who} emptied the test did not run to its end"}
 
 
-def check(repo, run, task, seconds, timeout) -> dict:
+def check(repo, run, task, seconds, timeout, left=None) -> dict:
     """The proof entry for a task whose test just passed in the given number of seconds. A correction can bring its
-    own, for example when a recorded failure of the suite already is the run without the change."""
+    own, for example when a recorded failure of the suite already is the run without the change.
+    What its runs leave behind is moved aside and added to the list left."""
+    left = [] if left is None else left
     log, second = (run / "logs" / f"{task['id']}-{kind}.log" for kind in ("removed", "emptied"))
     for path in (log, second):  # an earlier attempt's log says nothing about this one
         path.unlink(missing_ok=True)
@@ -392,8 +377,9 @@ def check(repo, run, task, seconds, timeout) -> dict:
 
     def attempt(versions, path, how):
         code, spent = rerun(repo, run, task, versions, path, min(timeout, max(60, 3 * seconds + 30)))
+        left.extend(tidy(repo, run, task["id"]))
         if stray := sorted(set(changed(repo)) - set(task["files"])):
-            raise ValueError(f"the test left files behind when it ran {how}: " + ", ".join(stray[:10]))
+            raise ValueError(f"the test changed files outside its task when it ran {how}: " + ", ".join(stray[:10]))
         return path, code, spent
     try:
         versions = head_versions(repo, work)

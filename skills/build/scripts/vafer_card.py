@@ -84,6 +84,8 @@ def render(state, report, texts, review, history, testable) -> str:
                if tid in proof["weak"] or tid in proof["exempt"] or tid in proof["unrecorded"]]
     points += [joined(names[tid], f"{'the correction' if tid == FIX else 'two attempts'} failed, the edits are in logs/{tid}-parked.patch")
                for tid in report.get("patches", {})]
+    points += [joined(names.get(tid, tid), f"its {'test runs' if tid in names else 'run'} left files that no task declares, now in logs/{tid}-left: "
+                      + ", ".join(map(plain, files))) for tid, files in report.get("left", {}).items()]
     points += [joined("commit made outside the gate", plain(x)) for x in report.get("unrecorded", [])]
     points += [joined("not judged", plain(x)) for x in review.get("declined", [])]
 
