@@ -5,10 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
 import json
+import os
 import re
 import subprocess
 
 MARKER = "removed.json"  # there while a rerun without the change has project files swapped out
+DIFF = ("diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")  # whatever the repo config
 
 
 def record(run, state, action, result, task=None, actor=None, created=False,
@@ -54,8 +56,18 @@ def pending_reviews(run, state, history, done):
     return pending
 
 
-def git_run(repo, *args, data=None):
-    return subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, input=data)
+def git_run(repo, *args, data=None, index=None):
+    """Run git and return the finished process, whatever its exit code. index names a file to use as the index."""
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, input=data,
+                          env={**os.environ, "GIT_INDEX_FILE": str(index)} if index else None)
+
+
+def git(repo, *args, raw=False, **more):
+    """The output of a git command that has to succeed: stripped text, or the exact bytes with raw."""
+    p = git_run(repo, *args, **more)
+    if p.returncode:
+        raise ValueError(f"git {' '.join(args)} failed: {p.stderr.decode('utf-8', 'replace').strip()}")
+    return p.stdout if raw else p.stdout.decode("utf-8", "replace").strip()
 
 
 def changed(repo, allowed=()) -> list:
@@ -123,12 +135,8 @@ def inspect_run(run):
     repo = state["repo"]
     output_dir(repo, run)
 
-    def git(*args):
-        result = subprocess.run(["git", "--no-optional-locks", "-c", "core.quotepath=off", *args],
-                                cwd=repo, capture_output=True, encoding="utf-8", errors="replace")
-        if result.returncode:
-            raise ValueError("cannot inspect current checkout")
-        return result.stdout
+    def look(*args):
+        return git(repo, "--no-optional-locks", *args, raw=True).decode("utf-8", "replace")
 
     events, malformed = [], 0
     path = run / "events.jsonl"
@@ -140,12 +148,12 @@ def inspect_run(run):
             events.append(event)
         except ValueError:
             malformed += 1
-    status = git("status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal").split("\0")
-    return 0, dict(ok=True, workspace="in-place", branch=git("branch", "--show-current").strip(),
-                   path=str(run.resolve()), base=state.get("base"), head=git("rev-parse", "HEAD").strip(),
+    status = look("status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal").split("\0")
+    return 0, dict(ok=True, workspace="in-place", branch=look("branch", "--show-current").strip(),
+                   path=str(run.resolve()), base=state.get("base"), head=look("rev-parse", "HEAD").strip(),
                    dirty=[x[3:] for x in status if x and not x.startswith("!!")],
                    ignored=[x[3:] for x in status if x.startswith("!!")],
-                   worktrees=[x[9:] for x in git("worktree", "list", "--porcelain", "-z").split("\0")
+                   worktrees=[x[9:] for x in look("worktree", "list", "--porcelain", "-z").split("\0")
                               if x.startswith("worktree ")], events=events, unreadable=malformed,
                    origin="recorded" if events else "unknown", disposition="keep",
                    interrupted=interrupted(run))

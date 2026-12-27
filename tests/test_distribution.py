@@ -45,6 +45,8 @@ class Distribution(unittest.TestCase):
                 self.assertNotIn("../../../", text)
                 self.assertTrue((path.parent / "agents/openai.yaml").is_file())
             source = bundle / ".source/skills"
+            for name in ("implement", "retry", "check", "review"):  # vafer_brief.py reads them there
+                self.assertIn("{{", (source / f"build/briefs/{name}.md").read_text("utf-8"))
             (project / "test_demo.py").write_text(
                 "import unittest\nclass Demo(unittest.TestCase):\n    def test_one(self): self.assertTrue(True)\n",
                 encoding="utf-8")

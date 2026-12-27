@@ -74,6 +74,8 @@ def render(state, report, texts, review, history, testable) -> str:
     points += [joined(plain(f.get("severity")), f"{plain(f['file'])}:{f['line']}", plain(f.get("claim"))) for f in findings]
     points += [joined(names[tid], without_change(proof, tid), said(review, "proof", tid)) for tid in names
                if tid in proof["weak"] or tid in proof["exempt"] or tid in proof["unrecorded"]]
+    points += [joined(names[tid], f"two attempts failed, the edits are in logs/{tid}-parked.patch") for tid in report.get("patches", {})]
+    points += [joined("commit made outside the gate", plain(x)) for x in report.get("unrecorded", [])]
     points += [joined("not judged", plain(x)) for x in review.get("declined", [])]
 
     summary = joined(f"**{report['result']}**", f"{len(report['done'])}/{len(tasks)} tasks", f"suite {report['suite']}",

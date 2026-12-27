@@ -2,8 +2,9 @@
 
 When that run breaks before an assertion, as it does for a new module, a second one keeps the Python files and empties
 the functions the task added or changed. check() returns the ledger's proof entry, proof_report() sums them up.
-While files are swapped, <run>/removed.json names their stored versions;
-rerun() puts them back at the end and restore() after a crash, both through put_back(). The index is never written.
+park() saves the edits of a task that failed twice as a patch and puts its files back to HEAD.
+While files are swapped, <run>/removed.json names their stored versions; rerun() and park() put them back at the end and
+restore() after a crash, all through put_back(). Only park() writes the index, and only the entries of its task.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ import stat
 import time
 import warnings
 
-from vafer_delivery import MARKER, changed, git_run, project_file, record
+from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record
 from vafer_plan import exempt_reason, read_text
 from vafer_verify import read_record, run_cmd, test_result
 from vafer_workspace import prepare_output
@@ -42,18 +43,11 @@ def is_test(path) -> bool:
     return bool(TEST_FOLDERS.intersection(f.casefold() for f in folders) or TEST_NAME.fullmatch(name))
 
 
-def git(repo, *args, data=None) -> bytes:
-    p = git_run(repo, *args, data=data)
-    if p.returncode:
-        raise ValueError(f"git {args[0]} failed: {p.stderr.decode('utf-8', 'replace').strip()}")
-    return p.stdout
-
-
 def contents(repo, wanted) -> list:
     """The bytes of each object, in order, from one git process."""
     if not wanted:
         return []
-    out, data = [], git(repo, "cat-file", "--batch", data="".join(x + "\n" for x in wanted).encode("utf-8"))
+    out, data = [], git(repo, "cat-file", "--batch", raw=True, data="".join(x + "\n" for x in wanted).encode("utf-8"))
     for name in wanted:
         head, _, data = data.partition(b"\n")
         if not re.fullmatch(rb"[0-9a-f]+ blob \d+", head):
@@ -108,19 +102,27 @@ def put(root, path, version):
         path.chmod(mode)
 
 
+def head_entries(repo, names) -> dict:
+    """The (mode, object) that HEAD holds for each file; a file that HEAD lacks is missing."""
+    found = {}
+    for entry in filter(None, git(repo, "ls-tree", "-z", "HEAD", "--", *names, raw=True).split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        kind, _, blob = meta.decode().split()
+        found[name.decode("utf-8", "replace")] = kind, blob
+    return found
+
+
 def head_versions(repo, names):
     """Each file as a checkout of HEAD would write it, filters and line endings included; None when HEAD lacks it."""
     root, found = Path(repo).resolve(), dict.fromkeys(names)
-    for entry in filter(None, git(repo, "ls-tree", "-z", "HEAD", "--", *names).split(b"\0")):
-        meta, name = entry.split(b"\t", 1)
-        kind, name = meta.split()[0], name.decode("utf-8", "replace")
-        if kind not in (b"100644", b"100755"):
+    for name, (kind, _) in head_entries(repo, names).items():
+        if kind not in ("100644", "100755"):
             raise LookupError(f"{name} is a link in HEAD, so its old version was not tried")
         now = on_disk(root / name)
         mode = now[1] if now else 0o644
         if os.name != "nt":
-            mode = mode | 0o111 if kind == b"100755" else mode & ~0o111
-        found[name] = git(repo, "cat-file", "--filters", f"HEAD:{name}"), mode  # --batch reports unfiltered sizes
+            mode = mode | 0o111 if kind == "100755" else mode & ~0o111
+        found[name] = git(repo, "cat-file", "--filters", f"HEAD:{name}", raw=True), mode  # --batch reports unfiltered sizes
     return found
 
 
@@ -144,31 +146,96 @@ def put_back(repo, run, marker):
     return done
 
 
-def rerun(repo, run, task, versions, log, limit):
-    """Run the task's command with these versions in place, then restore every declared file exactly."""
-    root = Path(repo).resolve()
-    prepare_output(run, tasks=[task])  # a run started by an older version does not ignore the new records yet
-    now = {name: on_disk(project_file(root, name)) for name in dict.fromkeys(task["files"])}
+def stored(repo, now) -> dict:
+    """Keep each file that is on disk as a git object, byte for byte. Returns its entry for the marker."""
     present = [name for name, version in now.items() if version]
-    names = "".join(name + "\n" for name in present).encode("utf-8")
     blobs = git(repo, "-c", "core.fsync=loose-object", "hash-object", "-w", "--no-filters", "--stdin-paths",
-                data=names).decode().split()
-    new = {name: {"blob": blob, "mode": now[name][1], "sha256": digest(now[name])} for name, blob in zip(present, blobs, strict=True)}
-    marker = {"task": task["id"], "branch": git(repo, "symbolic-ref", "--short", "HEAD").decode("utf-8").strip(),
-              "work": sorted(versions),
-              "files": {name: {"new": new.get(name), "old": digest(versions.get(name, now[name]))} for name in now}}
+                data="".join(name + "\n" for name in present).encode("utf-8")).split()
+    return {name: {"blob": blob, "mode": now[name][1], "sha256": digest(now[name])}
+            for name, blob in zip(present, blobs, strict=True)}
+
+
+def mark(repo, run, task, work, files) -> dict:
+    """Write down what put_back() has to do, before the first project file changes."""
+    marker = {"task": task["id"], "branch": git(repo, "symbolic-ref", "--short", "HEAD"), "work": sorted(work), "files": files}
     draft = run / (MARKER + ".tmp")
     with draft.open("w", encoding="utf-8") as fh:
         json.dump(marker, fh, ensure_ascii=False, indent=1)
         fh.flush()
         os.fsync(fh.fileno())
     patient(lambda: os.replace(draft, run / MARKER))
+    return marker
+
+
+def rerun(repo, run, task, versions, log, limit):
+    """Run the task's command with these versions in place, then restore every declared file exactly."""
+    root = Path(repo).resolve()
+    prepare_output(run, tasks=[task])  # a run started by an older version does not ignore the new records yet
+    now = {name: on_disk(project_file(root, name)) for name in dict.fromkeys(task["files"])}
+    new = stored(repo, now)
+    marker = mark(repo, run, task, versions, {
+        name: {"new": new.get(name), "old": digest(versions.get(name, now[name]))} for name in now})
     try:
         for name, version in versions.items():
             patient(lambda: put(root, root / name, version))
         return run_cmd(task["run"], repo, log, limit)
     finally:
         put_back(repo, run, marker)
+
+
+def index_lines(entries, names, none) -> bytes:
+    """Input for git update-index: these entries, and no entry for the other names."""
+    lines = [f"0 {none}\t{name}\0" for name in names if name not in entries]
+    return "".join(lines + [f"{kind} {blob}\t{name}\0" for name, (kind, blob) in entries.items()]).encode("utf-8")
+
+
+def save_patch(repo, run, patch, now, new, head, none):
+    """Write the difference between HEAD and these files as a patch. The project's index is not used."""
+    index = run / "parked.index"
+    leftovers = index, run / "parked.index.lock"
+
+    def runs(name):  # Windows has no such bit, so there the file keeps what HEAD says
+        return head.get(name, ("", ""))[0] == "100755" if os.name == "nt" else now[name][1] & stat.S_IXUSR
+    entries = {name: ("100755" if runs(name) else "100644", entry["blob"]) for name, entry in new.items()}
+    try:
+        for path in leftovers:
+            path.unlink(missing_ok=True)
+        git(repo, "read-tree", "HEAD", index=index)
+        git(repo, "update-index", "-z", "--index-info", index=index, data=index_lines(entries, now, none))
+        diff = git(repo, *DIFF, "--no-textconv", "--no-renames", "--cached", "--binary", "HEAD", index=index, raw=True)
+    finally:
+        for path in leftovers:
+            path.unlink(missing_ok=True)
+    if not diff:
+        return
+    # git converts line endings when it writes a text file; these settings keep the ones in the patch
+    converts = git_run(repo, "config", "--type=bool", "core.autocrlf").stdout.strip() == b"true"
+    how = f"git -c core.{'autocrlf=input' if converts else 'eol=lf'} apply {patch.relative_to(Path(repo).resolve()).as_posix()}"
+    patch.parent.mkdir(parents=True, exist_ok=True)
+    with patch.open("wb") as fh:
+        fh.write(f"Unfinished edits, restored from the project folder by: {how}\n".encode("utf-8") + diff)
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def park(repo, run, task) -> str:
+    """Save a task's unfinished edits as logs/<id>-parked.patch, then put its files and their index entries back to HEAD.
+    Returns the path of the patch, or "" when there was nothing to save. The patch is complete before a file changes,
+    and the marker lets restore() finish an interrupted move."""
+    patch, dirty = run / "logs" / f"{task['id']}-parked.patch", set(changed(repo))
+    if work := [name for name in dict.fromkeys(task["files"]) if name in dirty]:
+        root = Path(repo).resolve()
+        now = {name: on_disk(project_file(root, name)) for name in work}
+        head, old, none = head_entries(repo, work), head_versions(repo, work), "0" * len(git(repo, "rev-parse", "HEAD"))
+        prepare_output(run, tasks=[task])
+        save_patch(repo, run, patch, now, stored(repo, now), head, none)
+        back = {name: version and {"blob": git(repo, "-c", "core.fsync=loose-object", "hash-object", "-w", "--no-filters", "--stdin",
+                                               data=version[0]), "mode": version[1], "sha256": digest(version)}
+                for name, version in old.items()}
+        git(repo, "update-index", "-z", "--index-info", data=index_lines(head, work, none))
+        put_back(repo, run, mark(repo, run, task, work, {
+            name: {"new": back[name], "old": digest(now[name])} for name in work}))
+    return str(patch) if patch.is_file() else ""
 
 
 def restore(repo, run) -> list:
@@ -190,7 +257,7 @@ def restore(repo, run) -> list:
     for name, entry in files.items():
         version = on_disk(project_file(root, name))
         if version and digest(version) not in (entry["old"], (entry["new"] or {}).get("sha256")):  # edited after the crash
-            blob = git(repo, "hash-object", "-w", "--no-filters", "--stdin", data=version[0]).decode().strip()
+            blob = git(repo, "hash-object", "-w", "--no-filters", "--stdin", data=version[0])
             kept.append(f"{name} as git blob {blob}")
     done = put_back(repo, run, marker)
     state = read_record(run / "run.json")

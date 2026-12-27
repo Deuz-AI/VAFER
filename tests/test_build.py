@@ -470,28 +470,23 @@ class CliTest(RepoCase):
 
 class HygieneTest(unittest.TestCase):
     def test_script_size_and_stdlib_only(self):
-        text = SCRIPT.read_text(encoding="utf-8")
-        self.assertLessEqual(len(text.splitlines()), MAX_SCRIPT_LINES)
-        names = set()
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.Import):
-                names |= {a.name.split(".")[0] for a in node.names}
-            elif isinstance(node, ast.ImportFrom):
-                names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, {"vafer_card", "vafer_delivery", "vafer_plan", "vafer_proof", "vafer_verify", "vafer_workspace"})
-        proof = SCRIPT.with_name("vafer_proof.py")
-        for module in (SCRIPT.with_name("vafer_card.py"), SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), proof, *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
-            tree = ast.parse(module.read_text(encoding="utf-8"))
-            own = {"vafer_delivery", "vafer_plan", "vafer_verify"} if module == proof else set()
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    self.assertIn(node.module.split(".")[0], STDLIB | {"vafer_workspace"} | own)
+        self.assertLessEqual(len(SCRIPT.read_text(encoding="utf-8").splitlines()), MAX_SCRIPT_LINES)
+        modules = [*SCRIPT.parent.glob("*.py"), *(REPOSITORY / "skills/verify/scripts").glob("*.py")]
+        own = {module.stem for module in modules}
+        self.assertLessEqual({"vafer_build", "vafer_gate", "vafer_proof", "vafer_run"}, own)
+        for module in modules:
+            text = module.read_text(encoding="utf-8")
+            names = set()
+            for node in ast.walk(ast.parse(text)):
                 if isinstance(node, ast.Import):
-                    self.assertTrue(all(a.name.split(".")[0] in STDLIB for a in node.names))
-        for word in ('"--no-verify"', '"push"', '"--force"', '"-f"'):  # git arguments the script never passes
-            self.assertNotIn(word, text + proof.read_text(encoding="utf-8"))
-        for word in ('"checkout"', '"stash"', '"reset"'):  # they would touch the index
-            self.assertNotIn(word, proof.read_text(encoding="utf-8"))
+                    names |= {a.name.split(".")[0] for a in node.names}
+                elif isinstance(node, ast.ImportFrom):
+                    names.add(node.module.split(".")[0])
+            with self.subTest(module.name):
+                self.assertLessEqual(names, STDLIB | own - {"vafer_build"})
+                for word in ('"--no-verify"', '"push"', '"--force"', '"-f"',  # git arguments the scripts never pass
+                             '"checkout"', '"stash"', '"reset"'):  # they would throw away or hide someone's edits
+                    self.assertNotIn(word, text)
 
     def test_plan_format_is_short_and_plain(self):
         text = (SKILL_DIR / "references" / "plan-format.md").read_text(encoding="utf-8")

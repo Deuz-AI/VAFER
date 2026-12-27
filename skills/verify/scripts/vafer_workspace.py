@@ -62,10 +62,10 @@ def output_names(scope=None, tasks=()):
     else:
         names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
                   "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
-                  "card.md", "removed.json", "removed.json.tmp", "logs/suite.log"]
+                  "card.md", "removed.json", "removed.json.tmp", "parked.index", "parked.index.lock", "logs/suite.log"]
         for task in tasks:
             names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log",
-                                                            "-removed.log", "-emptied.log")]
+                                                            "-removed.log", "-emptied.log", "-parked.patch")]
     return names
 
 
