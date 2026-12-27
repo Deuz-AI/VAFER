@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER · Oturum Tanısı"
+  short_description: "Klasörleri ve ajan kararlarını kayıtlardan açıkla"
+  default_prompt: "$vafer:doctor Son VAFER çalışmasında hangi klasörler neden açıldı?"

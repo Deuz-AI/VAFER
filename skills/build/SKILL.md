@@ -1,16 +1,16 @@
 ---
 name: build
-description: Use when a written implementation plan is ready and the user wants it carried out (planı uygula, kodla, yap). Tasks run in parallel waves, a script commits each only when its test passes, and a cut-off run resumes. Not for writing or designing the plan itself.
+description: Use when an approved coding plan is ready to implement and test (planı uygula, kodla). For a new plan use vafer:plan.
 compatibility: Claude Code with the Workflow tool, git, and a shell with Python 3. The project must be a git repository.
 metadata:
   suite: vafer
   module: build
-  version: 0.2.0
+  version: 0.3.0
 ---
 
 # VAFER Build
 
-Execute an approved plan. The script verifies delivery from git, tests and review evidence.
+Follow vafer:workspace. Work in place with one writer. Announce a short goal in the user's language.
 
 ## Before launching
 
@@ -27,6 +27,7 @@ Execute an approved plan. The script verifies delivery from git, tests and revie
 Workflow({
   scriptPath: "<this skill's folder>/workflows/build.js",
   args: {
+    title: "<short goal>", language: "<user language, e.g. Turkish>",
     plan: "<run>/plan.md",
     repo: "<repo root>",
     run: "<run>",
@@ -37,15 +38,15 @@ Workflow({
 })
 ```
 
-Write every path absolute, with forward slashes; pass `args` as an object. On Windows use `py -3` when `python` is missing. `review: false` skips the reviewer; `limits: {wave_width, tasks}` shrinks a smoke-test run.
+Write every path absolute, with forward slashes; pass `args` as an object. On Windows use `py -3` when `python` is missing. `review: false` skips the reviewer; `limits: {tasks}` shrinks a smoke-test run.
 
 The call returns at once with a run id; note it. The result arrives later as a task notification; leave the repository alone until then.
 
 ## What the workflow does
 
 1. **Start.** Check plan and spec fingerprints, clean tree and branch. On main/master create `vafer-build/<run name>`.
-2. **Build.** Independent tasks run in parallel. Test first, restrict changes to declared files.
-3. **Gate.** Run each task's test and commit only its declared changes on success. Report stray files. Blocked agents cannot commit.
+2. **Build.** One task at a time. Write the failing test first, then change only declared files.
+3. **Gate.** Test and commit one task. Other edits block the test. For `Risk: high`, require vafer:review before the next writer.
 4. **Fix.** Give each failed task one `vafer:debug` attempt. Park second failures and skip dependent or overlapping tasks.
 5. **Review.** The reviewer calls `package`, checks the diff against the spec, writes `review.json` for the returned HEAD with criterion evidence and runs `status`. Skipping review is for smoke tests only.
 
@@ -53,7 +54,7 @@ The call returns at once with a run id; note it. The result arrives later as a t
 
 Run `python "<script>" status "<run>"` when the workflow returns, even after a partial result if start succeeded. This invokes the shared `vafer:verify` checks. Read JSON on exit 1 too. The workflow's `workflow_ok` describes execution. Only a fresh `PASS` in `verify.json` with no workflow failure permits delivery.
 
-Report the line, reasons, rulings, parked or skipped tasks, stray files and file:line findings in the user's language. For FAIL or INCOMPLETE, explain the next required check. Only on PASS offer PR, merge or keep. Do not push or merge without permission.
+Report the line, reasons, rulings, parked or skipped tasks, stray files and file:line findings in the user's language. For FAIL or INCOMPLETE, explain the next required check. Use vafer:finish for the inventory. Only on PASS offer PR, merge or keep. Do not push or merge without permission.
 
 ## Resume
 

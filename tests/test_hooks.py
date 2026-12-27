@@ -20,7 +20,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 HOOKS = REPOSITORY / "hooks" / "hooks.json"
 ROUTING = REPOSITORY / "hooks" / "routing.md"
 MAX_ROUTING_WORDS = 220
-SKILL_NAMES = ("research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval")
+SKILL_NAMES = ("research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval", "workspace", "review", "doctor", "finish")
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
 PLACEHOLDER = "${CLAUDE_PLUGIN_ROOT}"
 

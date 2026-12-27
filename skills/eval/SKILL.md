@@ -5,7 +5,7 @@ compatibility: Claude Code with the Workflow tool and a shell with Python 3.
 metadata:
   suite: vafer
   module: eval
-  version: 0.3.1
+  version: 0.3.2
 ---
 
 # VAFER Eval
@@ -28,7 +28,7 @@ Use `{name, kind: "judge", role, file, question, effort}` when no count answers 
 ```
 Workflow({
   scriptPath: "<this skill's folder>/workflows/eval.js",
-  args: <the args object prep printed>
+  args: <the args object prep printed, plus language set to the user language>
 })
 ```
 
@@ -49,4 +49,4 @@ It writes `<run>/scores.json` and `<run>/eval.md`.
 
 ## Deliver
 
-Reply in the user's language with the `line` as printed and every entry of `flags`. On `ADOPT`, offer to put the new brief in place; change nothing without the user's answer. When `ok` is false, say what failed in one line.
+Report `line` verbatim and all `flags` in the user's language. On `ADOPT`, offer to put the new brief in place; change nothing without the user's answer. Explain failures briefly.

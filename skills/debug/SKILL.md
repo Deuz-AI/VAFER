@@ -10,7 +10,7 @@ metadata:
 
 # VAFER Debug
 
-Work in the current session. For diagnosis only, leave code, tests and configuration unchanged. A request to explain a failure is diagnosis only. Respect any restrictions on reproducing it.
+Work in the current session. For a session timeline or folder origin use vafer:doctor. For diagnosis only, leave code, tests and configuration unchanged. A request to explain a failure is diagnosis only. Respect any restrictions on reproducing it.
 
 ## Investigate
 

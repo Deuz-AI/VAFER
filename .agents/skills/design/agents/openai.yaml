@@ -1,4 +1,4 @@
 interface:
-  display_name: "VAFER Design"
+  display_name: "VAFER · Özellik Tasarımı"
   short_description: "Özelliği test edilebilir gereksinimlere dönüştür"
   default_prompt: "$vafer:design Seçtiğim özellik için seçenekleri karşılaştırıp kabul kriterlerini yaz."

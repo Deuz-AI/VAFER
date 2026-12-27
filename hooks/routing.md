@@ -1,4 +1,4 @@
-VAFER: use the Skill tool for the matching request, even without a slash command.
+VAFER: use the matching Skill tool.
 
 | Situation | Skill | Cost |
 |---|---|---|
@@ -7,13 +7,17 @@ VAFER: use the Skill tool for the matching request, even without a slash command
 | Many ideas or names | vafer:brainstorm | 8-17 agents |
 | Decide how one feature should work | vafer:design | session |
 | Turn a decided change into a coding plan | vafer:plan | 0-1 agent |
-| Execute an approved plan | vafer:build | tasks + waves + 2 agents |
+| Execute an approved plan | vafer:build | 2/task + reviews + 2 |
 | Diagnose a failure or fix a bug | vafer:debug | session |
 | Check changes or test results | vafer:verify | session |
 | Compare prompt versions | vafer:eval | 15-33 agents |
+| Choose a working directory | vafer:workspace | session |
+| Review a change | vafer:review | session |
+| Explain a run | vafer:doctor | session |
+| Close out a run | vafer:finish | session |
 
-Design hands requested implementation to Plan. Plan-only stops before code. For multi-step work, present one plan with costs and wait for a yes. Approval starts Build without another question. Verify delivery before claiming success. Diagnosis alone leaves code unchanged.
+Localize progress names. Work in place. No sibling folder or extra worktree unless requested. One writer per checkout.
 
-Deep-research, brainstorm, build and eval need consent. Give costs and wait unless explicitly requested at that scale. A slash command counts.
+Respect plan-only and diagnosis. Present one plan with costs and wait for yes. Honor existing approval. Verify delivery.
 
-Use a direct answer for simple facts, small clear edits and code questions. VAFER works without superpowers. Respect explicit tool choices.
+Workflows need consent. Explicit requests at that scale count. Use a direct answer for simple tasks. VAFER works without superpowers.

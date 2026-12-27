@@ -10,6 +10,8 @@ import signal
 import subprocess
 import sys
 import time
+
+from vafer_workspace import output_dir, prepare_output
 from pathlib import Path
 
 def run_cmd(cmd: str, cwd, log: Path, timeout: int):
@@ -37,10 +39,21 @@ EMPTY = re.compile(r"^\s*(?:Ran 0 tests?\b|no tests? (?:ran|found|collected|disc
                    r"collected 0 items?\b|# tests 0\b|0 passing\b)", re.I | re.M)
 
 
+CARGO = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;", re.M)
+
+
 def test_result(log, code):
     """A runner can exit zero without discovering a single test."""
     output = log.read_bytes().decode("utf-8", "replace").partition("\n")[2]
-    if code in (0, 1, 5) and EMPTY.search(output):
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    targets = CARGO.findall(output)
+    if targets:
+        if code != 0 or any(int(failed) for _, failed, _ in targets):
+            return "FAIL"
+        return "PASS" if any(int(passed) for passed, _, _ in targets) else "INCOMPLETE"
+    if code == 0 and re.search(r"^running 0 tests?\s*$", output, re.M):
+        return "INCOMPLETE"
+    if code in (0, 5) and EMPTY.search(output):
         return "INCOMPLETE"
     ran = re.search(r"^Ran (\d+) tests? in ", output, re.M)
     skipped = re.search(r"^OK \(skipped=(\d+)\)", output, re.M)
@@ -91,7 +104,7 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
     failures, missing = [], []
     if not inputs_current:
         missing.append("plan or spec changed or unverified")
-    if groups["failed"] or groups["parked"]:
+    if (set(groups["failed"] + groups["parked"]) - set(groups.get("incomplete", []))):
         failures.append("failed or parked tasks")
     if not state["tasks"] or len(groups["done"]) != len(state["tasks"]):
         missing.append("incomplete tasks or missing commits")
@@ -146,14 +159,26 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
 def standalone(repo, run, scope, command, timeout):
     if not repo.is_dir():
         raise ValueError("project folder not found")
+    run = output_dir(repo, run, standalone=True)
     if (run / "run.json").exists():
         raise ValueError("use build status for a Build run, choose another output folder")
-    run.mkdir(parents=True, exist_ok=True)
+    if scope not in ("full", "targeted"):
+        raise ValueError("invalid verification scope")
+    log = run / "logs" / (scope + ".log")
+    prior = {}
+    if (run / "verify.json").exists():
+        prior = read_record(run / "verify.json")
+        if prior.get("repo") != str(repo) or prior.get("scope") != scope or "cmd" not in prior:
+            raise ValueError("existing report is not a matching standalone verification")
+    if (log.parent.exists() and not log.parent.is_dir()) or (log.exists() and str(log) not in (prior.get("log"), prior.get("previous_log"))):
+        raise ValueError("existing log has no matching verification record, use a fresh folder")
+    prepare_output(run, scope=scope)
     report = {"scope": scope, "cmd": command, "repo": str(repo), "reasons": []}
     if not command.strip():
         report.update(result="INCOMPLETE", reasons=["no applicable test command found"])
+        if log.exists():
+            report["previous_log"] = str(log)
     else:
-        log = run / "logs" / (scope + ".log")
         code, seconds = run_cmd(command, repo, log, timeout)
         result = test_result(log, code)
         report.update(result=result, exit=code, seconds=seconds, log=str(log))
@@ -172,7 +197,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
     try:
-        code, out = standalone(args.repo.resolve(), args.run.resolve(), args.scope, args.command, args.timeout)
+        code, out = standalone(args.repo.resolve(), args.run, args.scope, args.command, args.timeout)
     except (OSError, ValueError) as exc:
         code, out = 2, {"ok": False, "result": "INCOMPLETE", "error": str(exc)}
     print(json.dumps(out, ensure_ascii=False))

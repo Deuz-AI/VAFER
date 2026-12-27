@@ -128,7 +128,7 @@ class EditorTaskTest(unittest.TestCase):
 
     def test_the_editor_task_names_its_own_cell_and_a_clean_check_path(self):
         text = self.task(self.editor)
-        cell = (self.run_dir / "cells" / self.editor).as_posix()
+        cell = (self.run_dir.resolve() / "cells" / self.editor).as_posix()  # prep prints resolved paths
         self.assertIn(f"{cell}/orig.md", text)
         self.assertIn(f"{cell}/section.md", text)
         self.assertNotRegex(text, r"\{(RUN|PYTHON|SPEC|FIXTURE)\}")

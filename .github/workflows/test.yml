@@ -1,0 +1,39 @@
+name: Tests and portable Codex package
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Prefer Git Bash on Windows
+        if: runner.os == 'Windows'
+        run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\Git\bin'
+      - name: Run offline tests with skip reasons
+        run: |
+          cargo --version
+          python -m unittest discover -s tests -v
+      - name: Assemble and verify the Codex package
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then args+=(--tag "$GITHUB_REF_NAME"); fi
+          python scripts/package_codex.py "$RUNNER_TEMP/vafer" "${args[@]}"
+          python scripts/package_codex.py "$RUNNER_TEMP/vafer" --verify

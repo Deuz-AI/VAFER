@@ -5,7 +5,7 @@ compatibility: Claude Code with the Workflow tool and a writable project folder.
 metadata:
   suite: vafer
   module: brainstorm
-  version: 0.2.1
+  version: 0.2.2
 ---
 
 # VAFER Brainstorm

@@ -5,12 +5,12 @@ compatibility: Python 3 and a shell with project test tools. Build verification 
 metadata:
   suite: vafer
   module: verify
-  version: 0.1.0
+  version: 0.2.0
 ---
 
 # VAFER Verify
 
-Report what the evidence establishes. Never edit source or tests while verifying. Only execute trusted commands appropriate for the request.
+Use vafer:workspace. Store standalone output in a dedicated project-local `.vafer/build/<run>/<scope>` folder. For Cargo count all targets together. Ignored-only and filtered-out runs cannot pass. Report what the evidence establishes. Never edit source or tests while verifying. Only execute trusted commands appropriate for the request.
 
 ## A VAFER Build
 

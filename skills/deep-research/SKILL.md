@@ -5,7 +5,7 @@ compatibility: Claude Code with the Workflow tool, a web search tool, and a shel
 metadata:
   suite: vafer
   module: deep-research
-  version: 0.2.1
+  version: 0.2.2
 ---
 
 # VAFER Deep Research

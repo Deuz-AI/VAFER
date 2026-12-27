@@ -1,0 +1,4 @@
+interface:
+  display_name: "VAFER · Çalışma Alanı"
+  short_description: "Çalışma dizinini ve sınırlarını denetle"
+  default_prompt: "$vafer:workspace Çalışma alanını denetle. Ek klasör açma."

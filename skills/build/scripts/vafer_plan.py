@@ -10,7 +10,7 @@ MAX_TASKS, WIDTH = 12, 6
 EFFORTS = ("low", "medium", "high")
 TASK_HEAD = re.compile(r"^##\s+(T\d+)\s*:\s*(.*?)\s*$")
 HEAD_FIELD = re.compile(r"^\s*\**(Goal|Suite|Spec)\**\s*:\**\s*(.*?)\s*$", re.I)
-TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Effort|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
+TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
 CRITERION = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+|\d+\.\s+)?(?:\[[ xX]\]\s+)?[*`]*(AC\d+)\b[*`]*\s*[:.\-–—]?[*`]*\s*(.*)$", re.I)
 PLACEHOLDER = re.compile(r"\b(?:TBD|TODO)\b|(?i:as appropriate)")
 BAD_PATH = re.compile(r"^(?:[A-Za-z]:|[/\\~])|[*?\[]|/$")
@@ -102,6 +102,7 @@ def parse(text: str):
                       "needs": items(f.get("Needs"), r"[,;\s]+"), "consumes": signatures(f.get("Consumes", "")),
                       "covers": [x.upper() for x in items(f.get("Covers"), r"[,;\s]+")],
                       "produces": signatures(f.get("Produces", "")), "run": (f.get("Run") or "").strip().strip("`").strip(),
+                      "risk": (f.get("Risk") or "normal").strip().lower(),
                       "effort": (f.get("Effort") or "medium").strip().lower(),
                       "do": "\n".join(r["do"] or []).strip()})
     return head, tasks, ([cur and cur["id"]] if fence else [])  # the task holding a fence that never closed
@@ -176,14 +177,18 @@ def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
         for p in t["files"]:
             if BAD_PATH.search(p) or ".." in p.split("/"):
                 flag("bad-path", tid, f"{p}: use a file path relative to the repo, no wildcards")
+        if t["risk"] not in ("normal", "high"):
+            flag("bad-risk", tid, "Risk must be normal or high")
         if t["effort"] not in EFFORTS:
             flag("bad-effort", tid, f"Effort {t['effort']}; use low, medium or high")
     for key in criteria:
         if key not in covered:
             flag("uncovered", None, f"{key} has no covering task")
     waves = make_waves(tasks, width=width)
+    costs = estimate(len(tasks), len(tasks))
+    costs["est_agents"] += sum(t["risk"] == "high" for t in tasks)
     return {"ok": not flags, "goal": head.get("Goal", ""), "suite": head.get("Suite", ""), "spec": head.get("Spec", ""),
-            "criteria": criteria, "tasks": tasks, "waves": waves, "flags": flags, **estimate(len(tasks), len(waves))}
+            "criteria": criteria, "tasks": tasks, "waves": waves, "flags": flags, **costs}
 
 def fingerprint(text, spec_text):
     return hashlib.sha256(json.dumps([text, spec_text], ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -192,15 +197,23 @@ def lint_file(plan: Path, width: int, repo: Path | None = None):
     text = read_text(plan)
     spec = parse(text)[0].get("Spec")
     spec_path, spec_text = None, ""
+    if repo is None:
+        repo = next((p for p in plan.resolve().parents if (p / ".git").exists()), Path.cwd())
+    repo = repo.resolve()
     if spec:
-        # Resolve run-local spec.md the same way in lint, start and the agent brief.
-        if repo is None:
-            repo = next((p for p in plan.resolve().parents if (p / ".git").exists()), Path.cwd())
         sibling = plan.resolve().parent / spec
         spec_path = (sibling if sibling.is_file() else repo / spec).resolve()
         if spec_path.is_file():
             spec_text = read_text(spec_path)
     result = lint_text(text, width, spec_text)
+    for task in result["tasks"]:
+        for name in task["files"]:
+            path = repo / name
+            if (not path.resolve().is_relative_to(repo) or path.is_dir()
+                    or name.split("/")[0].casefold() in (".git", ".vafer")):
+                result["flags"].append({"kind": "bad-path", "task": task["id"],
+                                        "detail": f"{name}: expected a project file"})
+                result["ok"] = False
     if spec_path:
         result["spec"] = str(spec_path)
         if not spec_path.is_file():

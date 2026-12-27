@@ -9,13 +9,14 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
   start <run> <plan.md> <repo> [--width 6]  -> the lint fields plus {run, repo, branch, created_branch, base, done}.
       Refuses a dirty tree, creates vafer-build/<run name> when on main or master, records the base and resumes
       from <run>/ledger.jsonl: tasks, waves and the estimates cover only the tasks still to build.
-  gate <run> --tasks T1,T2 [--blocked T2] [--timeout 600] -> {ok, results, passed, failed, stray}.
-      Runs each Run line through the shell into <run>/logs/<id>.log; on exit 0 commits only the task's declared
+  gate <run> --tasks T1 [--blocked T1] [--timeout 600] -> {ok, results, passed, failed, stray}.
+      Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
       files as "<id>: <title>". results: [{task, status, commit, cmd, exit, seconds, log, reason?, tail?}], tail
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
       uncommitted}}. Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
       range or a HEAD that does not descend from base. A failed suite still exits 0; status reports it.
+  doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
       declined, result, reasons, criteria}; exit 1 on FAIL or INCOMPLETE. Writes verify.json. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
@@ -30,7 +31,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
+from vafer_delivery import inspect_run, payload, pending_reviews, record
 from vafer_plan import WIDTH, estimate, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
+from vafer_workspace import check_fresh_build, output_dir, pending_inputs, prepare_output
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 
 TAIL = 30
@@ -57,7 +60,7 @@ def git(repo, *args) -> str:
 def is_ancestor(repo, commit, head="HEAD") -> bool:
     return bool(commit) and git_run(repo, "merge-base", "--is-ancestor", commit, head).returncode == 0
 
-def changed(repo) -> list:
+def changed(repo, allowed=()) -> list:
     """Repo-relative paths that differ from HEAD or are untracked, minus ignored files and untracked bytecode."""
     check = git_run(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     if check.returncode:
@@ -65,6 +68,8 @@ def changed(repo) -> list:
     raw = check.stdout.decode("utf-8", "replace")
     parts, out = iter(raw.split("\0")), []
     for entry in filter(None, parts):
+        if entry[:2] == "??" and entry[3:] in allowed:
+            continue
         out += [entry[3:]] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
         if entry[0] in "RC":  # a rename or copy is followed by its source path
             out.append(next(parts, ""))
@@ -92,6 +97,7 @@ def load(run: Path, *, reporting=False) -> dict:
     state = read_record(run / "run.json")
     if not {"plan", "repo", "branch", "base", "tasks", "suite"} <= state.keys() or not isinstance(state["tasks"], list):
         raise Refuse("invalid run.json, cannot verify the run")
+    output_dir(state["repo"], run)
     if branch_of(state["repo"]) != state["branch"]:
         raise Refuse(f"HEAD is not on {state['branch']}; switch back to it first")
     if not reporting and not current_inputs(state):
@@ -120,16 +126,12 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
     code, result = cmd_lint(plan, width, repo)
     if code:
         return code, result
-    run, repo = run.resolve(), repo.resolve()
+    repo = repo.resolve()
+    run = output_dir(repo, run)
     top = git(repo, "rev-parse", "--show-toplevel")
     if not os.path.samefile(top, repo):
         raise Refuse(f"repo must be the top of a git working tree: {top}")
-    if run == repo or run.is_relative_to(repo / ".git"):
-        raise Refuse("use a dedicated run folder outside .git")
-    run.mkdir(parents=True, exist_ok=True)
-    if run.is_relative_to(repo) and not (run / ".gitignore").exists():
-        (run / ".gitignore").write_text("*\n", encoding="utf-8")  # keeps the run folder out of git
-    if dirty := changed(repo):
+    if dirty := changed(repo, pending_inputs(repo, run, plan, result["spec"])):
         raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(dirty[:10]))
     old = load(run) if (run / "run.json").is_file() else None
     branch, created = branch_of(repo), False
@@ -142,6 +144,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
     elif (run / "ledger.jsonl").exists():
         raise Refuse("ledger without run.json, start a new run")
     else:
+        check_fresh_build(run, result["tasks"])
         base = git(repo, "rev-parse", "HEAD")
         if branch in ("main", "master"):
             new = f"vafer-build/{slug(run.name)}"
@@ -149,20 +152,28 @@ def cmd_start(run: Path, plan: Path, repo: Path, width: int):
                 raise Refuse(f"branch {new} already exists; pick another run folder name")
             git(repo, "switch", "-q", "-c", new)
             branch, created = new, True
-    state = {"repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "base": base, "goal": result["goal"],
+    created_run = not run.exists()
+    prepare_output(run, tasks=result["tasks"])
+    manifest = read_record(SCRIPTS.parents[2] / ".claude-plugin/plugin.json")
+    state = {"version": manifest.get("version", "unknown"),
+             "repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "base": base, "goal": result["goal"],
              **{k: result[k] for k in ("spec", "criteria", "fingerprint", "suite", "tasks")}}
     groups = task_groups(run, state)
     done, parked = groups["done"], groups["parked"]
     (run / "run.json").write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    record(run, state, "resume" if old else "start", "ready", created=created_run)
+    pending = pending_reviews(run, state, ledger(run), done)
     waves = make_waves(result["tasks"], set(done + parked), width)
     remaining = [t for t in result["tasks"] if t["id"] not in done]
     verified = not remaining and cmd_status(run)[1]["ok"]
-    costs = estimate(len(remaining) - len(parked), len(waves))
+    count = len(remaining) - len(parked)
+    costs = estimate(count, count)
+    costs["est_agents"] += len(pending) + sum(t.get("risk") == "high" and t["id"] not in parked for t in remaining)
     if done and not waves and not verified:
         costs["est_agents"] += 1  # interrupted after the last gate, before a valid review
     return 0, {**result, "run": str(run), "repo": str(repo), "branch": branch, "created_branch": created,
                "base": base, "done": done, "verified": verified, "tasks": remaining, "waves": waves,
-               "parked": parked, "retrying": groups["failed"], **costs}
+               "pending_reviews": pending, "parked": parked, "retrying": groups["failed"], **costs}
 
 def passed(state, task, entry):
     sha = entry.get("commit")
@@ -172,11 +183,13 @@ def passed(state, task, entry):
             and is_ancestor(state["repo"], sha) and is_ancestor(state["repo"], state["base"], sha))
 
 def task_groups(run, state):
-    groups = {"done": [], "failed": [], "parked": [], "skipped": []}
+    groups = {"done": [], "failed": [], "parked": [], "skipped": [], "incomplete": []}
     by = ledger(run) if current_inputs(state) else {}
     for t in state["tasks"]:
         entries = by.get(t["id"], [])
         fails = sum(e.get("status") == "fail" for e in entries)
+        if entries and all(e.get("result") == "INCOMPLETE" for e in entries):
+            groups["incomplete"].append(t["id"])
         if entries and passed(state, t, entries[-1]):
             groups["done"].append(t["id"])
         else:
@@ -184,15 +197,30 @@ def task_groups(run, state):
     return groups
 
 def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
-    run = run.resolve()
     state = load(run)
     repo, tasks = state["repo"], {t["id"]: t for t in state["tasks"]}
     unknown = [i for i in ids if i not in tasks]
     if unknown or not ids:
         raise Refuse(f"unknown task ids: {', '.join(unknown) or '(none given)'}")
+    if len(ids) != 1:
+        raise Refuse("gate one task at a time in this checkout")
     if set(blocked) - set(ids):
         raise Refuse("blocked tasks must be in --tasks")
     history = ledger(run)
+    groups = task_groups(run, state)
+    tid = ids[0]
+    if tid in groups["parked"]:
+        raise Refuse("retry limit reached for " + tid)
+    held = {p.casefold() for other in groups["failed"] + groups["parked"] if other != tid
+            for p in tasks[other]["files"]}
+    if held.intersection(p.casefold() for p in tasks[tid]["files"]):
+        raise Refuse("task overlaps an unfinished attempt")
+    if tid in groups["done"]:
+        if changed(repo):
+            raise Refuse("completed task has new edits")
+        return 0, {"ok": True, "results": [history[tid][-1]], "passed": ids, "failed": [], "stray": []}
+    if pending := pending_reviews(run, state, history, groups["done"]):
+        raise Refuse("independent task review required: " + ", ".join(pending))
     for tid in ids:
         for dep in tasks[tid]["needs"]:
             if not history.get(dep) or not passed(state, tasks[dep], history[dep][-1]):
@@ -205,37 +233,46 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
             log.write_text("Implementer blocked. No test or commit attempted.\n", encoding="utf-8")
             code, seconds = None, 0
         else:
+            before = payload(repo, t["files"], changed(repo), git(repo, "rev-parse", "HEAD"))
             code, seconds = run_cmd(t["run"], repo, log, timeout)
         status, commit, reason = "fail", None, ("timeout" if code is None else f"exit {code}")
+        outcome = test_result(log, code)
         if tid in blocked:
             reason = "implementer blocked"
-        elif test_result(log, code) == "INCOMPLETE":
+        elif outcome == "INCOMPLETE":
             reason = "no tests discovered"
-        elif code == 0:
+        elif outcome == "PASS":
             if not current_inputs(state) or branch_of(repo) != state["branch"]:
                 raise Refuse("inputs or branch changed during gate")
             now = set(changed(repo))
+            if before != payload(repo, t["files"], now, git(repo, "rev-parse", "HEAD")):
+                raise Refuse("task files or HEAD changed during test")
             mine = [f for f in t["files"] if f in now]
             steps = [("add", "--", *mine), ("commit", "-q", "--only", "-m", f"{tid}: {t['title']}", "--", *mine)]
             outs = []
             for step in steps if mine else []:
+                if step[0] == "commit":
+                    tested_tree = git(repo, "write-tree")
                 outs.append(git_run(repo, *step))
                 if outs[-1].returncode:
                     break
             with open(log, "ab") as fh:
                 fh.write(b"".join(p.stdout + p.stderr for p in outs))
-            kept = [e["commit"] for e in ledger(run).get(tid, []) if passed(state, t, e)]
-            if not mine and not kept:
+            if not mine:
                 reason = "the Run line passed but no declared file changed"
             elif all(p.returncode == 0 for p in outs):
-                status, commit, reason = "pass", (git(repo, "rev-parse", "HEAD") if mine else kept[-1]), None
+                if git(repo, "rev-parse", "HEAD^{tree}") != tested_tree:
+                    reason = "commit hook changed tested files; inspect HEAD before retry"
+                else:
+                    status, commit, reason = "pass", git(repo, "rev-parse", "HEAD"), None
             else:
                 reason = "git add or commit failed; see the log"
-        entry = {"task": tid, "status": status, "commit": commit, "cmd": t["run"], "exit": code, "seconds": seconds,
+        entry = {"task": tid, "status": status, "result": outcome if status == "pass" or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": t["run"], "exit": code, "seconds": seconds,
                  "fingerprint": state["fingerprint"],
                  **({"reason": reason} if reason else {})}
         with open(run / "ledger.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        record(run, state, "gate", entry["result"], tid)
         tail = "\n".join(read_text(log).splitlines()[-TAIL:])
         results.append({**entry, "log": str(log), **({"tail": tail} if status == "fail" else {})})
     declared = {f for tid in ids for f in tasks[tid]["files"]}
@@ -245,7 +282,6 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
                                   "stray": sorted(set(changed(repo)) - declared)}
 
 def cmd_package(run: Path, timeout: int):
-    run = run.resolve()
     state = load(run)
     repo, base = state["repo"], state["base"]
     head = git(repo, "rev-parse", "HEAD")
@@ -310,7 +346,6 @@ def review_findings(review: dict, repo: str, ranges: dict):
     return list(kept.values()), dropped, review.get("declined") or []
 
 def cmd_status(run: Path):
-    run = run.resolve()
     state = load(run, reporting=True)
     repo = state["repo"]
     notes = [f"## {t['id']}\n\n{read_text(log)}" for t in state["tasks"]
@@ -323,6 +358,12 @@ def cmd_status(run: Path):
     review = read_record(run / "review.json")
     findings, dropped, declined = review_findings(review, repo, hunks(repo, state["base"]))
     verdict = assess_build(state, head, groups, current_inputs(state), suite, review, dropped, changed(repo))
+    pending = pending_reviews(run, state, ledger(run), groups["done"])
+    if pending:
+        verdict["reasons"].append("independent task review required: " + ", ".join(pending))
+        if verdict["result"] == "PASS":
+            verdict["result"] = "INCOMPLETE"
+    verdict["pending_reviews"] = pending
     suite_state = verdict["suite"]
     k = len(suite["uncommitted"]) if isinstance(suite.get("uncommitted"), list) else 0
     rest = ", ".join(f"{len(v)} {k}" for k, v in groups.items() if k != "done" and v)
@@ -343,7 +384,7 @@ def main(argv=None) -> int:
     parser = Parser(prog="vafer_build.py", description="Gate a vafer:build plan task by task.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name, places in (("lint", ("plan",)), ("start", ("run", "plan", "repo")), ("gate", ("run",)),
-                         ("package", ("run",)), ("status", ("run",))):
+                         ("package", ("run",)), ("status", ("run",)), ("doctor", ("run",)), ("finish", ("run",))):
         p = sub.add_parser(name)
         for place in places:
             p.add_argument(place, type=Path)
@@ -355,7 +396,8 @@ def main(argv=None) -> int:
     sub.choices["gate"].add_argument("--blocked", default="")
     try:
         a = parser.parse_args(argv)
-        code, out = {"lint": lambda: cmd_lint(a.plan, a.width),
+        code, out = {"doctor": lambda: inspect_run(a.run), "finish": lambda: inspect_run(a.run),
+                     "lint": lambda: cmd_lint(a.plan, a.width),
                      "start": lambda: cmd_start(a.run, a.plan, a.repo, a.width),
                      "gate": lambda: cmd_gate(a.run, items(a.tasks, r"[,;\s]+"), a.timeout, items(a.blocked)),
                      "package": lambda: cmd_package(a.run, a.timeout), "status": lambda: cmd_status(a.run)}[a.cmd]()

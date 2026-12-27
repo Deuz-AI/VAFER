@@ -1,12 +1,12 @@
 export const meta = {
-  name: 'vafer-brainstorm',
-  description: 'Brainstorm: ideators work alone from different angles, builders combine, three judges score, the best ideas become cards',
+  name: 'explore-and-rank-ideas',
+  description: 'VAFER · Explore ideas from different perspectives and rank the strongest concepts.',
   whenToUse: 'Started by the vafer:brainstorm skill, which passes the topic, goal, context and run folder as args.',
   phases: [
-    { title: 'Diverge', detail: 'ideators work alone, each from a different angle' },
-    { title: 'Build', detail: 'builders combine and stretch what is on the table' },
-    { title: 'Converge', detail: 'a curator merges duplicates; three judges score every idea' },
-    { title: 'Write', detail: 'the best ideas become short concept cards' },
+    { title: 'Explore perspectives', detail: 'ideators work alone, each from a different angle' },
+    { title: 'Combine ideas', detail: 'builders combine and stretch what is on the table' },
+    { title: 'Rank the options', detail: 'a curator merges duplicates; three judges score every idea' },
+    { title: 'Present the shortlist', detail: 'the best ideas become short concept cards' },
   ],
 }
 
@@ -45,7 +45,10 @@ const CRITERIA = [
 ]
 const run = String(A.run).replace(/\\/g, '/').replace(/\/$/, '')
 const lang = A.language || 'the language of the topic'
-const turkish = /t[uü]rk/i.test(lang)
+const turkish = /^(tr(?:-|$)|t[uü]rk)/i.test(lang)
+const say = (tr, en) => turkish ? tr : en
+const scope = s => String(s).replace(/\s+/g, ' ').trim().slice(0, 52)
+log('VAFER · ' + say('Fikir Atölyesi', 'Idea Workshop') + ' — ' + scope(A.topic))
 const H = turkish
   ? { picks: 'En iyi fikirler', bold: 'Cesur fikirler', all: 'Bütün fikirler', next: 'Sıradaki adımlar', other: 'Diğer' }
   : { picks: 'Top picks', bold: 'Bold bets', all: 'All ideas', next: 'Next', other: 'Other' }
@@ -132,6 +135,8 @@ Develop the ideas given and add no new ones. Use plain words and no hype, and le
 Reply through the structured output: a two-sentence summary, each top pick and each bold bet with its title and one sentence for a chat reply, and how many idea lines and theme names you wrote under "## ${H.all}".`
 
 let agents = 0
+const angles = ['Kullanıcı deneyimi', 'Temel ihtiyaçlar', 'Başka alanlardan örnekler', 'Tersinden düşün', 'Uç senaryolar', 'İlk deneme', 'Varsayımları sorgula', 'Yeni fırsatlar']
+const moves = ['Fikirleri birleştir', 'Sınırları değiştir', 'Zayıf noktaları düzelt', 'Yeni kullanımlar bul']
 const ask = async (prompt, opts) => {
   agents += 1
   try {
@@ -143,21 +148,21 @@ const ask = async (prompt, opts) => {
 }
 const clean = (r) => ((r && r.ideas) || []).filter((x) => x && x.title && x.pitch).map((x) => ({ title: String(x.title).trim(), pitch: String(x.pitch).trim() }))
 
-phase('Diverge')
-log(`Depth ${depth}: ${lenses.length} ideators${D.builders ? `, ${D.builders} builders` : ''}, 3 judges`)
-const first = await parallel(lenses.map((l) => () => ask(ideaBrief(l), { label: 'idea:' + l.id, phase: 'Diverge', schema: IDEAS, effort: 'medium' })))
+phase('Explore perspectives')
+log(lenses.length + say(' bakış açısı · ', ' perspectives · ') + D.builders + say(' geliştirici · 3 değerlendirme', ' builders · 3 reviews'))
+const first = await parallel(lenses.map((l) => () => ask(ideaBrief(l), { label: l.id + ' · ' + scope(custom.length ? l.name : say(angles[l.id-1], l.name)), phase: 'Explore perspectives', schema: IDEAS, effort: 'medium' })))
 const pool = first.flatMap(clean)
 if (first.filter(Boolean).length < Math.min(2, lenses.length) || !pool.length) return { ok: false, error: 'too few ideators returned ideas', ideas: pool, agents }
 
 if (D.builders) {
-  phase('Build')
-  const built = await parallel(MOVES.slice(0, D.builders).map((m, i) => () => ask(buildBrief(m, pool), { label: 'build:' + (i + 1), phase: 'Build', schema: BUILT, effort: 'medium' })))
+  phase('Combine ideas')
+  const built = await parallel(MOVES.slice(0, D.builders).map((m, i) => () => ask(buildBrief(m, pool), { label: (i+1) + ' · ' + say(moves[i], m.name + ' ideas'), phase: 'Combine ideas', schema: BUILT, effort: 'medium' })))
   pool.push(...built.flatMap(clean))
 }
-log(`${pool.length} raw ideas on the table`)
+log(pool.length + say(" fikir toplandı", " ideas collected"))
 
-phase('Converge')
-const curated = await ask(curateBrief(pool), { label: 'curate', phase: 'Converge', schema: THEMES, effort: 'medium' })
+phase('Rank the options')
+const curated = await ask(curateBrief(pool), { label: say('Benzer fikirleri grupla', 'Group related ideas'), phase: 'Rank the options', schema: THEMES, effort: 'medium' })
 // the script rebuilds each idea from its raw entries; a raw number counts at its first place only
 const seen = new Set()
 const repeats = new Set() // raw numbers placed in more than one group; a number repeated inside one group is read once
@@ -183,7 +188,7 @@ const ideas = themes.flatMap((t) => t.ideas)
 
 const rotate = (list, by) => list.slice(by).concat(list.slice(0, by)) // each judge reads the list from a different place
 const judged = await parallel(
-  CRITERIA.map((c, i) => () => ask(judgeBrief(c, rotate(ideas, Math.floor((i * ideas.length) / CRITERIA.length))), { label: 'judge:' + c.key, phase: 'Converge', schema: SCORES, effort: 'low' })),
+  CRITERIA.map((c, i) => () => ask(judgeBrief(c, rotate(ideas, Math.floor((i * ideas.length) / CRITERIA.length))), { label: say(['Değeri puanla', 'Uygulanabilirliği puanla', 'Özgünlüğü puanla'][i], 'Rate ' + c.name), phase: 'Rank the options', schema: SCORES, effort: 'low' })),
 )
 const byId = new Map(ideas.map((x) => [x.id, x]))
 CRITERIA.forEach((c, i) => {
@@ -211,8 +216,8 @@ const picks = spread(ranked, D.picks)
 const bold = spread(ranked.filter((x) => !picks.includes(x) && x.s.novelty >= 4).sort((a, b) => b.s.novelty - a.s.novelty || b.s.value - a.s.value || a.id - b.id), D.bold)
 themes.forEach((t) => t.ideas.sort((a, b) => b.total - a.total || a.id - b.id))
 
-phase('Write')
-const w = await ask(writeBrief(picks, bold, themes), { label: 'write', phase: 'Write', schema: WRITE, effort: 'medium' })
+phase('Present the shortlist')
+const w = await ask(writeBrief(picks, bold, themes), { label: say('Seçilen fikirleri sun', 'Present selected ideas'), phase: 'Present the shortlist', schema: WRITE, effort: 'medium' })
 const plain = (xs) => xs.map((x) => ({ title: x.title, line: x.pitch }))
 if (!w) return { ok: false, error: 'the writer did not finish; the ranked ideas are below', picks: plain(picks), bold: plain(bold), ideas: ranked.map(listed), counts, agents }
 const wrote = w.written || {} // the writer's own count of the "All ideas" list, compared here with the run's

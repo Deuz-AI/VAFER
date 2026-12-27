@@ -1,4 +1,4 @@
 interface:
-  display_name: "VAFER Verify"
+  display_name: "VAFER · Teslim Kontrolü"
   short_description: "Değişiklikleri veya bir Build çalışmasını doğrula"
   default_prompt: "$vafer:verify Son değişiklikleri ilgili testlerle doğrula ve kapsamı göster."

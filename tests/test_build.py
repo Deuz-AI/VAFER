@@ -70,6 +70,35 @@ def git(repo, *args):
     return out.stdout.strip()
 
 
+def link_dir(link, target):
+    """A folder link that needs no special rights: a junction on Windows, a symlink elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def unlink_dir(link):
+    (os.rmdir if os.name == "nt" else os.unlink)(link)  # the link alone, never what it points at
+
+
+def aliases(case, folder):
+    """Other spellings of an existing folder: through a link and, where the drive has one, its 8.3 short name."""
+    base = Path(tempfile.mkdtemp(prefix="vafer-alias-"))
+    case.addCleanup(shutil.rmtree, base, ignore_errors=True)
+    link_dir(base / "link", folder)
+    case.addCleanup(unlink_dir, base / "link")  # cleanups run last in, first out
+    found = {"link": base / "link"}
+    if os.name == "nt":
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(folder.resolve()), buf, len(buf))
+        if size and Path(buf.value) != folder.resolve():
+            found["short name"] = Path(buf.value)
+    return found
+
+
 class LintTest(unittest.TestCase):
     def kinds(self, text):
         return [f["kind"] for f in vb.lint_text(text)["flags"]]
@@ -84,7 +113,7 @@ class LintTest(unittest.TestCase):
         self.assertEqual((t3["needs"], t3["consumes"], t3["effort"]), (["T1"], ["greet"], "high"))
         self.assertEqual(t3["do"], "Call greet().\nKeep it short.")
         self.assertEqual((result["goal"], result["suite"]), ("Add a greeting.", OK))
-        self.assertEqual(result["est_agents"], 3 + 2 + 2)  # tasks + waves (gates) + start + review
+        self.assertEqual(result["est_agents"], 3 + 3 + 2)  # one writer and one gate per task, start and review
 
     def test_a_task_heading_inside_a_code_fence_is_do_text(self):
         inner = "Show an example:\n```markdown\n## T2: inner\nRun: python -m bad\n```\n~~~\n## T9: tilde\n~~~\nDone."
@@ -132,7 +161,7 @@ class LintTest(unittest.TestCase):
         self.assertEqual(shared["waves"], [["T1", "T3"], ["T2"]])
         seven = vb.lint_text(plan(*(block(f"T{i}") for i in range(1, 8))))
         self.assertEqual([len(w) for w in seven["waves"]], [6, 1])
-        self.assertEqual(seven["est_agents"], 7 + 2 + 2)
+        self.assertEqual(seven["est_agents"], 7 + 7 + 2)
         self.assertEqual(len(vb.lint_text(plan(*(block(f"T{i}") for i in range(1, 8))), width=3)["waves"]), 3)
         many = plan(*(block(f"T{i}") for i in range(1, 14)))
         self.assertEqual(self.kinds(many), ["too-many-tasks"])
@@ -269,17 +298,25 @@ class StartTest(RepoCase):
 
 
 class GateTest(RepoCase):
-    def test_pass_commits_only_declared_files_and_reports_stray(self):
+    def test_refuses_stray_before_testing_then_commits_only_declared_files(self):
         self.start()
         self.write("src/t1.py", "x = 1\n")
         self.write("stray.txt", "not declared\n")
         self.write("staged.txt", "staged by an implementer\n")
         git(self.repo, "add", "staged.txt")
         code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual(code, 2, out)
+        for path in ("staged.txt", "stray.txt"):
+            self.assertIn(path, out["error"])
+        self.assertFalse((self.run / "ledger.jsonl").exists())
+        git(self.repo, "restore", "--staged", "staged.txt")
+        (self.repo / "staged.txt").unlink()
+        (self.repo / "stray.txt").unlink()
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.committed(), ["src/t1.py"])
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "T1: Write greet")
-        self.assertEqual(sorted(out["stray"]), ["staged.txt", "stray.txt"])
+        self.assertEqual(out["stray"], [])
         line = self.ledger()[-1]
         self.assertEqual((line["task"], line["status"], line["exit"]), ("T1", "pass", 0))
         self.assertEqual(line["commit"], git(self.repo, "rev-parse", "HEAD"))
@@ -288,16 +325,15 @@ class GateTest(RepoCase):
         self.start(plan(block("T1", run=FAIL), block("T2")))
         head = git(self.repo, "rev-parse", "HEAD")
         self.write("src/t1.py", "x = 1\n")
-        self.write("src/t2.py", "y = 2\n")
-        code, out = self.cli("gate", self.run, "--tasks", "T1,T2")
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
         self.assertEqual(code, 1)
-        self.assertEqual((out["failed"], out["passed"]), (["T1"], ["T2"]))
+        self.assertEqual((out["failed"], out["passed"]), (["T1"], []))
         t1 = out["results"][0]
         self.assertEqual((t1["status"], t1["exit"], t1["commit"]), ("fail", 3, None))
         self.assertIn("çalıştı", t1["tail"])
         self.assertIn("çalıştı", (self.run / "logs" / "T1.log").read_text(encoding="utf-8"))
-        self.assertEqual(git(self.repo, "rev-parse", "HEAD~1"), head)  # only T2 committed
-        self.assertIn("src/t1.py", git(self.repo, "status", "--porcelain"))
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+        self.assertIn("src/t1.py", git(self.repo, "status", "--porcelain", "-uall"))
 
     def test_timeout_and_failing_commit_hook_are_fails(self):
         self.start(plan(block("T1", run='python -c "import time; time.sleep(30)"'), block("T2")))
@@ -305,23 +341,25 @@ class GateTest(RepoCase):
         hook.write_text("#!/bin/sh\necho hook says no\nexit 1\n", encoding="utf-8", newline="\n")
         hook.chmod(0o755)
         head = git(self.repo, "rev-parse", "HEAD")
-        self.write("src/t2.py", "y = 2\n")
-        code, out = self.cli("gate", self.run, "--tasks", "T1,T2", "--timeout", "2")
-        self.assertEqual((code, out["failed"]), (1, ["T1", "T2"]))
-        self.assertEqual([r.get("reason") for r in out["results"]],
-                         ["timeout", "git add or commit failed; see the log"])
+        code, out = self.cli("gate", self.run, "--tasks", "T1", "--timeout", "2")
+        self.assertEqual((code, out["failed"]), (1, ["T1"]))
+        self.assertEqual(out["results"][0]["reason"], "timeout")
         self.assertLess(out["results"][0]["seconds"], 20)
-        self.assertIn("hook says no", out["results"][1]["tail"])
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T2")
+        self.assertEqual((code, out["failed"]), (1, ["T2"]))
+        self.assertEqual(out["results"][0]["reason"], "git add or commit failed; see the log")
+        self.assertIn("hook says no", out["results"][0]["tail"])
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
 
     def test_a_pass_that_changed_no_declared_file_is_a_fail(self):
-        self.start(plan(block("T1", files="src"), block("T2")))  # a folder in Files slips past lint
-        self.write("src/t1.py", "x = 1\n")
-        self.write("src/t2.py", "y = 2\n")
-        code, out = self.cli("gate", self.run, "--tasks", "T1,T2")
-        self.assertEqual((code, out["failed"], out["passed"]), (1, ["T1"], ["T2"]))
+        self.start(plan(block("T1"), block("T2")))
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual((code, out["failed"], out["passed"]), (1, ["T1"], []))
         self.assertIn("no declared file changed", out["results"][0]["reason"])
-        commit = out["results"][1]["commit"]
+        self.write("src/t2.py", "y = 2\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T2")
+        commit = out["results"][0]["commit"]
         code, out = self.cli("gate", self.run, "--tasks", "T2")  # a rerun after a lost gate report keeps the pass
         self.assertEqual((code, out["results"][0]["commit"]), (0, commit))
 
@@ -438,12 +476,12 @@ class HygieneTest(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, {"vafer_plan", "vafer_verify"})
-        for module in (SCRIPT.with_name("vafer_plan.py"), REPOSITORY / "skills/verify/scripts/vafer_verify.py"):
+        self.assertEqual(names - STDLIB, {"vafer_delivery", "vafer_plan", "vafer_verify", "vafer_workspace"})
+        for module in (SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
             tree = ast.parse(module.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
-                    self.assertIn(node.module.split(".")[0], STDLIB)
+                    self.assertIn(node.module.split(".")[0], STDLIB | {"vafer_workspace"})
                 if isinstance(node, ast.Import):
                     self.assertTrue(all(a.name.split(".")[0] in STDLIB for a in node.names))
         for word in ('"--no-verify"', '"push"', '"--force"', '"-f"'):  # git arguments the script never passes
@@ -464,7 +502,7 @@ MAX_SKILL_WORDS = 600
 MAX_DESCRIPTION_CHARS = 450
 ALLOWED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 ARGS = {"plan": "C:\\r\\run\\plan.md", "repo": "C:/r", "run": "C:/r/run/", "script": "C:/s/vafer_build.py"}
-START = {**vb.lint_text(THREE), "run": "C:/r/run", "repo": "C:/r", "branch": "vafer-build/run", "created_branch": True,
+START = {**vb.lint_text(THREE, width=1), "run": "C:/r/run", "repo": "C:/r", "branch": "vafer-build/run", "created_branch": True,
          "base": "b4se", "done": []}
 
 
@@ -482,10 +520,10 @@ class WorkflowTest(unittest.TestCase):
 
     def test_all_pass_runs_one_agent_per_stage_with_explicit_efforts(self):
         played = self.play()
-        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "impl:T3", "gate:w2", "review"])
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "gate:T1", "impl:T2", "gate:T2", "impl:T3", "gate:T3", "review"])
         efforts = {c["label"]: c["effort"] for c in played["calls"]}
-        self.assertEqual(efforts, {"start": "low", "impl:T1": "medium", "impl:T2": "medium", "gate:w1": "low",
-                                   "impl:T3": "high", "gate:w2": "low", "review": "high"})
+        self.assertEqual(efforts, {"start": "low", "impl:T1": "medium", "impl:T2": "medium", "gate:T1": "low", "gate:T2": "low",
+                                   "impl:T3": "high", "gate:T3": "low", "review": "high"})
         result = played["result"]
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["agents"], START["est_agents"])  # the count announced before launch
@@ -496,10 +534,10 @@ class WorkflowTest(unittest.TestCase):
 
     def test_briefs_carry_the_script_commands(self):
         calls = {c["label"]: c["prompt"] for c in self.play()["calls"]}
-        self.assertIn('python "C:/s/vafer_build.py" start "C:/r/run" "C:/r/run/plan.md" "C:/r" --width 6', calls["start"])
-        self.assertIn('python "C:/s/vafer_build.py" gate "C:/r/run" --tasks T1,T2', calls["gate:w1"])
+        self.assertIn('python "C:/s/vafer_build.py" start "C:/r/run" "C:/r/run/plan.md" "C:/r" --width 1', calls["start"])
+        self.assertIn('python "C:/s/vafer_build.py" gate "C:/r/run" --tasks T1', calls["gate:T1"])
         impl = calls["impl:T2"]
-        for part in ("docs/greet guide.md", OK, "Do not commit", "src/t1.py"):  # src/t1.py: the sibling's file
+        for part in ("docs/greet guide.md", OK, "Do not commit", "Do not create worktrees"):
             self.assertIn(part, impl)
         self.assertIn("greet", calls["impl:T3"])  # Consumes reaches the brief
         self.assertIn('python "C:/s/vafer_build.py" package "C:/r/run"', calls["review"])
@@ -508,17 +546,17 @@ class WorkflowTest(unittest.TestCase):
     def test_failed_gate_gets_one_fixer_then_a_regate(self):
         played = self.play(gateFails={"T1": 1}, stray=["src/t1.py", "notes.txt"])
         self.assertEqual(played["result"]["stray"], ["notes.txt"])  # a declared file is not stray
-        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "fix:T1", "regate:w1",
-                                               "impl:T3", "gate:w2", "review"])
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "gate:T1", "fix:T1", "regate:T1", "impl:T2", "gate:T2",
+                                               "impl:T3", "gate:T3", "review"])
         calls = {c["label"]: c for c in played["calls"]}
-        self.assertEqual((calls["fix:T1"]["effort"], calls["regate:w1"]["effort"]), ("high", "low"))
-        self.assertIn("--tasks T1", calls["regate:w1"]["prompt"])
+        self.assertEqual((calls["fix:T1"]["effort"], calls["regate:T1"]["effort"]), ("high", "low"))
+        self.assertIn("--tasks T1", calls["regate:T1"]["prompt"])
         self.assertIn("run/logs/T1.log", calls["fix:T1"]["prompt"])
         self.assertEqual(played["result"]["done"], ["T1", "T2", "T3"])
 
     def test_a_second_fail_parks_the_task_and_skips_its_dependents(self):
         played = self.play(gateFails={"T1": 2})
-        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1", "fix:T1", "regate:w1", "review"])
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "gate:T1", "fix:T1", "regate:T1", "impl:T2", "gate:T2", "review"])
         result = played["result"]
         self.assertEqual((result["done"], result["parked"], result["skipped"]), (["T2"], ["T1"], ["T3"]))
         self.assertFalse(result["ok"])
@@ -532,9 +570,9 @@ class WorkflowTest(unittest.TestCase):
     def test_an_implementer_that_fails_goes_straight_to_the_fixer(self):
         for scenario in ({"fail": ["impl:T2"]}, {"blocked": ["impl:T2"]}):
             played = self.play(**scenario)
-            gate = next(c["prompt"] for c in played["calls"] if c["label"] == "gate:w1")
-            self.assertIn("--tasks T1,T2 --blocked T2\n", gate)
-            self.assertEqual(self.labels(played)[4:6], ["fix:T2", "regate:w1"], scenario)
+            gate = next(c["prompt"] for c in played["calls"] if c["label"] == "gate:T2")
+            self.assertIn("--tasks T2 --blocked T2\n", gate)
+            self.assertEqual(self.labels(played)[5:7], ["fix:T2", "regate:T2"], scenario)
             self.assertEqual(played["result"]["done"], ["T1", "T2", "T3"])
 
     def test_start_problems_stop_the_run_before_any_implementer(self):
@@ -555,10 +593,10 @@ class WorkflowTest(unittest.TestCase):
     def test_limits_and_review_switch_shrink_the_run(self):
         played = self.play(args={**ARGS, "limits": {"wave_width": 1, "tasks": 2}, "review": False})
         self.assertIn("--width 1", played["calls"][0]["prompt"])
-        self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2", "gate:w1"])
+        self.assertEqual(self.labels(played), ["start", "impl:T1", "gate:T1", "impl:T2", "gate:T2"])
         self.assertEqual((played["result"]["done"], played["result"]["dropped"]), (["T1", "T2"], ["T3"]))
         resumed = self.play(start={**START, "done": ["T1"], "tasks": START["tasks"][1:], "waves": [["T2", "T3"]]})
-        self.assertEqual(self.labels(resumed), ["start", "impl:T2", "impl:T3", "gate:w1", "review"])
+        self.assertEqual(self.labels(resumed), ["start", "impl:T2", "gate:T2", "impl:T3", "gate:T3", "review"])
         self.assertEqual(resumed["result"]["done"], ["T1", "T2", "T3"])
         self.assertFalse(played["result"]["ok"])
         last_gate = {**START, "done": ["T1", "T2", "T3"], "tasks": [], "waves": [], **vb.estimate(0, 0)}
@@ -573,8 +611,8 @@ class WorkflowTest(unittest.TestCase):
             self.assertFalse(self.play(**scenario)["result"]["ok"], scenario)
         played = self.play(gateFails={"T1": 1}, blocked=["fix:T1"])
         self.assertEqual(played["result"]["parked"], ["T1"])
-        self.assertIn("vafer:debug", played["calls"][4]["prompt"])
-        self.assertIn("--blocked T1", played["calls"][5]["prompt"])
+        self.assertIn("vafer:debug", played["calls"][3]["prompt"])
+        self.assertIn("--blocked T1", played["calls"][4]["prompt"])
         self.assertNotIn("impl:T3", self.labels(played))
         self.assertIn("status", played["calls"][-1]["prompt"])
 

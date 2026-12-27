@@ -5,12 +5,12 @@ compatibility: Needs a web search tool. Subagents, a shell with Python and netwo
 metadata:
   suite: vafer
   module: research
-  version: 0.0.6
+  version: 0.0.7
 ---
 
 # VAFER Research
 
-Find what the user needs from the best sources you can reach, settle conflicts between them, check every cited figure against the page it came from, and write it so a busy reader understands it at first reading.
+Use the best available sources, resolve conflicts, verify every figure and write for a busy reader.
 
 ## Done when
 
@@ -69,6 +69,8 @@ Without a shell, compare each edited file with its copy by eye, join the parts i
 Follow `references/style.md`: answer first, short plain sentences in the user's language, one idea per paragraph, a table when three or more items are compared, citations at the end of the sentence, foreign quotes translated in the text with the original in a footnote, inference marked as inference, and no method or tool talk in report.md. For medical, legal, financial or safety questions, state scope and conditions next to any recommendation.
 
 ## Files
+
+`build --share` writes share.md without local source paths. Check for private data before sharing.
 
 Run folder: `.vafer/research/<YYYY-MM-DD>-<slug>/` with `plan.md`, `notes/<id>.md` (receipts), `sections/<id>.md` (drafts), `front.md`, `back.md`, `before-edit/`, `conflicts.md`, `pages/` (snapshots), `report.md`, `evidence.md` and `check.md`. A receipt line is `- <fact> — "<exact span>" <URL> (opened <date>; primary|official|scholarly|press|lead)`; for a table, the span is the row with its header, unit and period.
 

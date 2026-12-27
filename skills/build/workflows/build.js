@@ -1,13 +1,14 @@
 export const meta = {
-  name: 'vafer-build',
-  description: 'Carry out a written plan: parallel implementers per wave, a script gate that commits on exit 0, one fix retry, one reviewer',
+  name: 'build-and-verify',
+  description: 'VAFER · Implement the approved plan, check each task and review the finished branch.',
   whenToUse: 'Started by the vafer:build skill, which passes the plan, repo, run folder and script paths as args.',
   phases: [
-    { title: 'Start', detail: 'lint the plan, create the branch, resume from the ledger' },
-    { title: 'Build', detail: 'one implementer per task of a wave, in parallel' },
-    { title: 'Gate', detail: 'the script runs each Run line and commits on exit 0' },
-    { title: 'Fix', detail: 'one fixer per failed task, then one re-gate' },
-    { title: 'Review', detail: 'package the branch, run the suite, one reviewer reads the diff' },
+    { title: 'Prepare the workspace', detail: 'lint the plan, create the branch, resume from the ledger' },
+    { title: 'Implement the plan', detail: 'one writer at a time in the current checkout' },
+    { title: 'Test each change', detail: 'the script runs each Run line and commits on exit 0' },
+    { title: 'Repair failed checks', detail: 'one fixer per failed task, then one re-gate' },
+    { title: 'Review risky changes', detail: 'check the task commit against its requirements' },
+    { title: 'Review the branch', detail: 'package the branch, run the suite, one reviewer reads the diff' },
   ],
 }
 
@@ -15,11 +16,15 @@ const A = args && typeof args === 'object' ? args : {}
 const missing = ['plan', 'repo', 'run', 'script'].filter((k) => !A[k])
 if (missing.length) return { ok: false, workflow_ok: false, error: 'missing args: ' + missing.join(', ') }
 
-const L = A.limits || {} // limits shrinks a run for smoke tests: {wave_width, tasks}
+const L = A.limits || {} // task cap for smoke tests
 const slash = (x) => String(x).replace(/\\/g, '/').replace(/\/$/, '')
 const [plan, repo, run, script] = [A.plan, A.repo, A.run, A.script].map(slash)
 const py = A.python || 'python'
-const width = Math.max(1, Math.min(6, L.wave_width || 6))
+const width = 1 // Shared checkout, one writer.
+const say = (tr, en) => /^(tr(?:-|$)|t[uü]rk)/i.test(A.language) ? tr : en
+const short = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 50)
+const heading = 'VAFER · ' + say('Plandan Teslime', 'Build & Verify')
+log(heading + ' — ' + short(A.title || run.split('/').pop().replace(/^\d{4}-\d\d-\d\d-/, '').replace(/[-_]/g, ' ')))
 const cmd = (rest) => `${py} "${script}" ${rest}`
 const STATUS = cmd(`status "${run}"`)
 
@@ -29,15 +34,15 @@ const list = (items, description) => (description ? { type: 'array', description
 const obj = (required, properties) => ({ type: 'object', required, properties })
 const strs = list(str())
 
-const TASK = obj(['id', 'title', 'files', 'needs', 'run', 'do'], {
-  id: str(), title: str(), files: strs, needs: strs, consumes: strs, produces: strs, covers: strs, run: str(), effort: str(), do: str(),
+const TASK = obj(['id', 'title', 'files', 'needs', 'run', 'do', 'risk'], {
+  id: str(), title: str(), files: strs, needs: strs, consumes: strs, produces: strs, covers: strs, run: str(), effort: str(), risk: str(), do: str(),
 })
 const START = obj(['ok'], {
   ok: { type: 'boolean' },
   error: str('the error text when the script refused'),
   flags: list(obj(['kind'], { kind: str(), task: { type: ['string', 'null'] }, detail: str() })),
   goal: str(), suite: str(), spec: str(), branch: str(), base: str(), created_branch: { type: 'boolean' },
-  tasks: list(TASK), waves: list(strs), done: strs, parked: strs, retrying: strs, criteria: strs,
+  tasks: list(TASK), waves: list(strs), done: strs, pending_reviews: strs, parked: strs, retrying: strs, criteria: strs,
   verified: { type: 'boolean' }, est_agents: { type: 'integer' }, est_minutes: { type: 'integer' },
 })
 const GATE = obj(['ok', 'results', 'failed', 'passed', 'stray'], {
@@ -66,7 +71,7 @@ It prints one JSON object on stdout. Copy its fields into the structured output 
 
 let S = null // the start output: tasks, waves, branch, base
 const byId = {}
-const brief = (t, siblings) => `You implement one task of a build plan in the git working tree ${repo}.
+const brief = (t) => `You implement one task of a build plan in the git working tree ${repo}.
 Goal of the whole plan: ${S.goal}${S.spec ? `\nSpec: ${S.spec} (read the parts that concern your task)` : ''}
 Plan: ${plan}
 
@@ -78,13 +83,14 @@ What to build:
 ${t.do}
 
 How to work
-- Edit only the files listed above. ${siblings.length ? `Other implementers are editing ${siblings.join(', ')} in the same tree right now; leave those files alone.` : ''}
-- Write or update the test first, see it fail, then write the code. Run the test command until it exits 0.
+- Edit only the files listed above.
+- Write or update the test first, see it fail for the expected reason, then write the code. Run the test command until it exits 0.
+- For high-risk work (${t.risk === 'high' ? 'this task' : 'other tasks'}), save the failing command and short failure to ${run}/logs/${t.id}-red.log before implementation. Never record secrets. Do not create worktrees or sibling directories.
 - Do not commit, stage, stash, reset, check out or clean anything in git. A script runs your test command after you finish and commits your files only when it exits 0.
 - When the brief leaves a choice open, choose, and report it as a ruling. If a needed change lies outside your files, do not make it: reply blocked and name the file.
 Reply through the structured output.`
 
-const fixBrief = (t, r, siblings, stray) => `${brief(t, siblings)}
+const fixBrief = (t, r, stray) => `${brief(t)}
 
 This task already failed its gate: ${r.reason || 'it did not finish'}.${r.log ? ` The gate log is ${slash(r.log)}; read its end first.` : ''}${stray.length ? `\nChanged files no task declared: ${stray.join(', ')}. If your task needs one of them, reply blocked and name it.` : ''}
 Use vafer:debug here without launching a workflow. Reproduce the failure, trace the first divergence, test a root cause hypothesis and write a failing regression test before applying the smallest fix. One attempt in your files only. If unreproduced or blocked, report blocked.
@@ -122,8 +128,8 @@ const keep = (task, r) => r && (r.rulings || []).forEach((x) => rulings.push({ t
 const byNumber = (ids) => [...ids].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
 const state = (extra) => ({ workflow_ok: false, run, branch: S ? S.branch : '', base: S ? S.base : '', done: byNumber(done), parked, skipped, rulings, stray: [...stray], agents, status: STATUS, ...extra })
 
-phase('Start')
-S = await ask(RUNNER(`start "${run}" "${plan}" "${repo}" --width ${width}`, 'It lints the plan, refuses a dirty tree, creates the branch and resumes from the ledger.'), { label: 'start', phase: 'Start', schema: START, effort: 'low' })
+phase('Prepare the workspace')
+S = await ask(RUNNER(`start "${run}" "${plan}" "${repo}" --width ${width}`, 'It lints the plan, refuses a dirty tree, creates the branch and resumes from the ledger.'), { label: say('Çalışma alanını denetle', 'Check the workspace'), phase: 'Prepare the workspace', schema: START, effort: 'low' })
 if (!S) return { ok: false, workflow_ok: false, error: 'the start runner did not report', run, agents }
 if (!S.ok || (S.flags || []).length) {
   return { ok: false, workflow_ok: false, error: S.error || 'the plan has lint flags; fix them and launch again', flags: S.flags || [], run, agents }
@@ -133,74 +139,66 @@ const declared = new Set(Object.values(byId).flatMap((t) => t.files))
 done.push(...(S.done || []))
 parked.push(...(S.parked || []))
 const retrying = new Set(S.retrying || [])
-let waves = (S.waves || []).map((w) => w.filter((id) => byId[id]))
+let waves = (S.waves || []).flat().filter(id => byId[id]).map(id => [id])
 const order = waves.flat()
 const dropped = L.tasks ? order.slice(L.tasks) : []
 if (dropped.length) {
   waves = waves.map((w) => w.filter((id) => !dropped.includes(id))).filter((w) => w.length)
   log(`limits: building ${order.length - dropped.length} of ${order.length} tasks; dropped ${dropped.join(', ')}`)
 }
-log(`${order.length - dropped.length} tasks in ${waves.length} waves on ${S.branch}${done.length ? `; already done: ${done.join(', ')}` : ''}`)
+log(short(S.goal) + ' · ' + (order.length - dropped.length) + say(' görev · ', ' tasks · ') + S.branch)
 
-const gate = async (ids, label, blocked) => {
-  const flags = blocked.length ? ' --blocked ' + blocked.join(',') : ''
-  const g = await ask(RUNNER(`gate "${run}" --tasks ${ids.join(',')}${flags}`, 'It records blocked tasks without committing and gates the others.'), { label, phase: 'Gate', schema: GATE, effort: 'low' })
-  if (g && !g.ok && g.error) return { refused: g.error }
-  ;((g && g.stray) || []).filter((f) => !declared.has(f)).forEach((f) => stray.add(f)) // a task's own files are not stray
-  const res = {}
-  ids.forEach((id) => {
-    const r = ((g && g.results) || []).find((x) => x.task === id)
-    res[id] = r || { task: id, status: 'fail', reason: g ? 'missing from the gate report' : 'the gate runner did not report' }
-  })
-  return { res }
+const reviewTask = async id => {
+  phase('Review risky changes')
+  const prompt = `Independently review ${id} in ${plan}. Read its passing commit in ${run}/ledger.jsonl, the commit diff, spec, failing evidence in ${run}/logs/${id}-red.log and passing test log.
+Check scope, assertions and quality. Never edit project files. Write only ${run}/logs/${id}-review.json with {"task":"${id}","commit":"<full task SHA>","reviewer":"task-reviewer","independent":true,"met":true,"red":"<observed failure>","evidence":"<file and assertion>"}. If evidence is missing or a requirement fails, set met false.
+Run ${STATUS}
+Return met true only after confirming the task is absent from pending_reviews, even on exit 1. Return false on a missing or invalid status.`
+  const result = await ask(prompt, {label: id + ' · ' + say('Değişikliği incele', 'Review change'), phase: 'Review risky changes', schema: obj(['met'], {met: {type:'boolean'}}), effort: 'high'})
+  return result && result.met === true
 }
-
-let n = 0
-for (const wave of waves) {
-  n += 1
-  const off = new Set([...parked, ...skipped])
-  const held = new Set(parked.flatMap((x) => byId[x].files.map((p) => p.toLowerCase())))
-  const ids = wave.filter((id) => {
-    if (!byId[id].needs.some((x) => off.has(x)) && !byId[id].files.some((f) => held.has(f.toLowerCase()))) return true
+for (const id of S.pending_reviews || []) {
+  if (!await reviewTask(id)) return { ...state({dropped}), ok: false, result: 'INCOMPLETE', error: 'review required for ' + id }
+}
+for (const [id] of waves) {
+  const t = byId[id]
+  const held = new Set(parked.flatMap(x => byId[x].files.map(p => p.toLowerCase())))
+  if (t.needs.some(x => parked.includes(x) || skipped.includes(x)) || t.files.some(f => held.has(f.toLowerCase()))) {
     skipped.push(id)
-    return false
-  })
-  if (!ids.length) continue
-  const files = (id) => ids.filter((x) => x !== id).flatMap((x) => byId[x].files)
-  phase('Build')
-  const work = await parallel(ids.map((id) => () => retrying.has(id)
-    ? ask(fixBrief(byId[id], { log: run + '/logs/' + id + '.log' }, files(id), [...stray]), { label: 'fix:' + id, phase: 'Build', schema: WORK, effort: 'high' })
-    : ask(brief(byId[id], files(id)), { label: 'impl:' + id, phase: 'Build', schema: WORK, effort: byId[id].effort })))
-  const failed = {}
-  ids.forEach((id, i) => {
-    keep(id, work[i])
-    if (!work[i] || work[i].status !== 'done') failed[id] = { task: id, status: 'fail', reason: work[i] ? 'the implementer was blocked: ' + (work[i].note || '') : 'the implementer did not finish' }
-  })
-  phase('Gate')
-  const first = await gate(ids, 'gate:w' + n, Object.keys(failed))
-  if (first.refused) return { ok: false, error: 'gate refused: ' + first.refused, ...state({ dropped }) }
-  ids.filter((id) => !failed[id]).forEach((id) => (first.res[id].status === 'pass' ? done.push(id) : (failed[id] = first.res[id])))
-  const retry = Object.keys(failed).filter((id) => !retrying.has(id))
-  parked.push(...Object.keys(failed).filter((id) => retrying.has(id)))
-  if (!retry.length) continue
-  phase('Fix')
-  log(`wave ${n}: ${retry.join(', ')} failed; one fixer each`)
-  const fixes = await parallel(retry.map((id) => () => ask(fixBrief(byId[id], failed[id], files(id), [...stray]), { label: 'fix:' + id, phase: 'Fix', schema: WORK, effort: 'high' })))
-  retry.forEach((id, i) => keep(id, fixes[i]))
-  const blocked = retry.filter((id, i) => !fixes[i] || fixes[i].status !== 'done')
-  const g = await gate(retry, 'regate:w' + n, blocked)
-  if (g.refused) return { ok: false, error: 'gate refused: ' + g.refused, ...state({ dropped }) }
-  retry.forEach((id) => (!blocked.includes(id) && g.res[id].status === 'pass' ? done.push(id) : parked.push(id)))
-  if (parked.length) log(`parked after one retry: ${parked.join(', ')}`)
+    continue
+  }
+  let failure = { log: run + '/logs/' + id + '.log' }
+  for (let attempt = retrying.has(id) ? 1 : 0; attempt <= 1; attempt++) {
+    const step = attempt ? 'Repair failed checks' : 'Implement the plan'
+    phase(step)
+    const action = attempt ? say('Düzelt', 'Fix') : say('Uygula', 'Implement')
+    const work = await ask(attempt ? fixBrief(t, failure, [...stray]) : brief(t),
+      {label: [id, action, short(t.title)].filter(Boolean).join(' · '), phase: step, schema: WORK, effort: attempt ? 'high' : t.effort})
+    keep(id, work)
+    const blocked = !work || work.status !== 'done'
+    phase('Test each change')
+    const label = id + ' · ' + (attempt ? say('Testleri tekrarla', 'Rerun tests') : say('Testleri çalıştır', 'Run tests'))
+    const g = await ask(RUNNER(`gate "${run}" --tasks ${id}${blocked ? ' --blocked ' + id : ''}`, 'Record the result.'),
+      {label, phase: 'Test each change', schema: GATE, effort: 'low'})
+    if (!g || g.error) return { ...state({dropped}), ok: false, error: 'gate refused: ' + (g && g.error || 'missing result') }
+    for (const f of g.stray || []) if (!declared.has(f)) stray.add(f)
+    failure = (g.results || []).find(x => x.task === id)
+    if (!failure) return { ...state({dropped}), ok: false, error: 'missing gate record for ' + id }
+    if (!blocked && g.ok && failure.status === 'pass') {
+      done.push(id)
+      if (t.risk === 'high' && !await reviewTask(id)) return { ...state({dropped}), ok: false, result: 'INCOMPLETE', error: 'review required for ' + id }
+      break
+    }
+    if (attempt) parked.push(id)
+  }
 }
-if (skipped.length) log(`skipped, as they need or share a file with a parked task: ${skipped.join(', ')}`)
 
 let review = null
-if (A.review === false) log('review: off')
-else if (S.verified || !done.length) log('review: already verified or no commits')
+if (A.review === false) log(say('İnceleme kapalı', 'Review disabled'))
+else if (S.verified || !done.length) log(say('Yeni değişiklik yok', 'No new changes to review'))
 else {
-  phase('Review')
-  review = await ask(reviewBrief(), { label: 'review', phase: 'Review', schema: REVIEW, effort: 'high' })
+  phase('Review the branch')
+  review = await ask(reviewBrief(), { label: say('Dalın tamamını incele', 'Review the full branch'), phase: 'Review the branch', schema: REVIEW, effort: 'high' })
 }
 const reviewed = review && !review.package_error
 const complete = done.length > 0 && !parked.length && !skipped.length && !dropped.length && !stray.size
