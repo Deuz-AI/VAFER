@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from vafer_workspace import FIX
+
 HEAD = "| Requirement | Task | Without the change | Commit | Review |\n|---|---|---|---|---|"
 MARKUP = r"[\\`|*]|(?<![^\W_])_|_(?![^\W_])|<(?=[A-Za-z/!?])"  # what Markdown or HTML would act on
 CODE = r"(?<!`)`[^`]+`(?!`)"
@@ -50,7 +52,8 @@ def render(state, report, texts, review, history, testable) -> str:
     history the ledger entries per task, testable the number of tasks whose test has to be proven."""
     review = review if report["review"] == "current" else {}
     tasks, proof, met = state["tasks"], report["proof"], report["criteria"]["met"]
-    names = {t["id"]: joined(t["id"], plain(t["title"]), sep=" ") for t in tasks}
+    names = {t["id"]: joined(t["id"], plain(t["title"]), sep=" ") for t in tasks} | {FIX: f"{FIX} Fix review findings"}
+    proven = sum(t["id"] in proof["proven"] for t in tasks)
 
     def line(requirement, ids, verdict):
         shown = {tid: without_change(proof, tid) for tid in ids}
@@ -68,19 +71,25 @@ def render(state, report, texts, review, history, testable) -> str:
                          [t["id"] for t in tasks if ac in t.get("covers", [])], verdict))
     rows += [line("none", [t["id"]], said(review, "proof", t["id"])) for t in tasks
              if not set(criteria).intersection(t.get("covers", []))]
+    if fix := history.get(FIX, [{}])[-1]:
+        count, made = len(fix.get("points", [])), fix["status"] == "pass"
+        what = {"pass": without_change(proof, FIX), "rejected": "no change, every point was rejected"}
+        rows.append(row(f"{count} review point{'' if count == 1 else 's'}", names[FIX], what.get(fix["status"], "the correction failed"),
+                        f"`{fix['commit'][:7]}`" if made else "", said(review, "proof", FIX)))
 
     findings = sorted(report["findings"], key=lambda f: RANK.get(str(f.get("severity")), 3))
     points = [plain(reason) for reason in report["reasons"]]
     points += [joined(plain(f.get("severity")), f"{plain(f['file'])}:{f['line']}", plain(f.get("claim"))) for f in findings]
     points += [joined(names[tid], without_change(proof, tid), said(review, "proof", tid)) for tid in names
                if tid in proof["weak"] or tid in proof["exempt"] or tid in proof["unrecorded"]]
-    points += [joined(names[tid], f"two attempts failed, the edits are in logs/{tid}-parked.patch") for tid in report.get("patches", {})]
+    points += [joined(names[tid], f"{'the correction' if tid == FIX else 'two attempts'} failed, the edits are in logs/{tid}-parked.patch")
+               for tid in report.get("patches", {})]
     points += [joined("commit made outside the gate", plain(x)) for x in report.get("unrecorded", [])]
     points += [joined("not judged", plain(x)) for x in review.get("declined", [])]
 
     summary = joined(f"**{report['result']}**", f"{len(report['done'])}/{len(tasks)} tasks", f"suite {report['suite']}",
                      f"{len(met)}/{len(criteria)} criteria" if criteria else "",
-                     f"{len(proof['proven'])}/{testable} tests proven" if testable else "", f"`{report['head'][:7]}`")
+                     f"{proven}/{testable} tests proven" if testable else "", f"`{report['head'][:7]}`")
     parts = [f"# {plain(state.get('goal')) or 'Build'}", summary, "\n".join([HEAD, *rows])]
     if points:
         parts += ["## Open points", "\n".join("- " + point for point in points)]

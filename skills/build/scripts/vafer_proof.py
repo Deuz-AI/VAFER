@@ -21,7 +21,7 @@ import warnings
 from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record
 from vafer_plan import exempt_reason, read_text
 from vafer_verify import read_record, run_cmd, test_result
-from vafer_workspace import prepare_output
+from vafer_workspace import FIX, prepare_output
 
 TEST_FOLDERS = {"test", "tests", "__tests__", "testdata"}
 TEST_NAME = re.compile(r"test_.*\..*|.*_test\..*|.*\.test\..*|.*\.spec\..*|.*_spec\..*|conftest\.py|.*Tests?\.[^.]+")
@@ -370,10 +370,13 @@ def emptied_verdict(weak, names, log, code, seconds) -> dict:
 
 
 def check(repo, run, task, seconds, timeout) -> dict:
-    """The proof entry for a task whose test just passed in the given number of seconds."""
+    """The proof entry for a task whose test just passed in the given number of seconds. A correction can bring its
+    own, for example when a recorded failure of the suite already is the run without the change."""
     log, second = (run / "logs" / f"{task['id']}-{kind}.log" for kind in ("removed", "emptied"))
     for path in (log, second):  # an earlier attempt's log says nothing about this one
         path.unlink(missing_ok=True)
+    if known := task.get("known"):
+        return known
     if reason := exempt_reason(task.get("proof")):
         return {"result": "exempt", "reason": reason}
     dirty = set(changed(repo))
@@ -401,11 +404,11 @@ def check(repo, run, task, seconds, timeout) -> dict:
 
 
 def proof_report(state, history, review) -> dict:
-    """The tasks in history per proof result, with the reasons. history holds the ledger entries of the finished tasks,
-    review a review of the current commit or {}. An exemption the reviewer rejects counts as weak."""
+    """The tasks in history per proof result, with the reasons. history holds the ledger entries of the finished tasks
+    and of a committed correction, review a review of the current commit or {}. An exemption the reviewer rejects counts as weak."""
     report = {"proven": [], "weak": {}, "exempt": {}, "unrecorded": []}
     judged = review.get("proof") if isinstance(review.get("proof"), dict) else {}
-    for tid in (task["id"] for task in state["tasks"] if history.get(task["id"])):
+    for tid in (tid for tid in (*(task["id"] for task in state["tasks"]), FIX) if history.get(tid)):
         proof = history[tid][-1].get("proof")
         result, reason = (proof.get("result"), str(proof.get("reason", ""))) if isinstance(proof, dict) else (None, "")
         item = judged.get(tid)

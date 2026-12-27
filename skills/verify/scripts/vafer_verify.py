@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from vafer_workspace import output_dir, prepare_output
+from vafer_workspace import FIX, output_dir, prepare_output
 from pathlib import Path
 
 def run_cmd(cmd: str, cwd, log: Path, timeout: int):
@@ -55,9 +55,9 @@ def test_result(log, code):
         return "INCOMPLETE"
     if code in (0, 5) and EMPTY.search(output):
         return "INCOMPLETE"
-    ran = re.search(r"^Ran (\d+) tests? in ", output, re.M)
-    skipped = re.search(r"^OK \(skipped=(\d+)\)", output, re.M)
-    if code == 0 and ran and skipped and ran[1] == skipped[1]:
+    ran, skipped = (sum(map(int, re.findall(found, output, re.M))) for found in  # one command can start several runs
+                    (r"^Ran (\d+) tests? in ", r"^OK \(skipped=(\d+)\)"))
+    if code == 0 and ran and ran == skipped:
         return "INCOMPLETE"
     return "PASS" if code == 0 else "FAIL"
 
@@ -106,6 +106,24 @@ def judged(items, ids):
     return met, [i for i, x in items.items() if x.get("met") is False]
 
 
+def suite_state(state, head, suite):
+    """What the recorded suite run says about this commit."""
+    if not suite:
+        return "not run"
+    if (suite.get("head") != head or suite.get("after_head") != head or suite.get("cmd") != state["suite"]
+            or suite.get("fingerprint") != state.get("fingerprint")):
+        return "stale"
+    if suite.get("result") == "FAIL" or (type(suite.get("exit")) is int and suite["exit"] != 0
+                                         and suite.get("result") != "INCOMPLETE"):
+        return "fail"
+    return "pass" if suite.get("result") == "PASS" and type(suite.get("exit")) is int and suite["exit"] == 0 else "incomplete"
+
+
+def on_commit_alone(suite):
+    """No uncommitted file was there before or after the suite ran."""
+    return suite.get("before") == [] and suite.get("uncommitted") == []
+
+
 def assess_build(state, head, groups, inputs_current, suite, review, dropped, dirty, proof):
     """Only fresh, complete evidence can authorize delivery. Never run project commands here."""
     failures, missing = [], []
@@ -118,22 +136,12 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
     if dirty:
         missing.append("working tree is dirty")
 
-    if not suite:
-        suite_state = "not run"
-    elif (suite.get("head") != head or suite.get("after_head") != head or suite.get("cmd") != state["suite"]
-          or suite.get("fingerprint") != state.get("fingerprint")):
-        suite_state = "stale"
-    elif suite.get("result") == "FAIL" or (type(suite.get("exit")) is int and suite["exit"] != 0
-                                            and suite.get("result") != "INCOMPLETE"):
-        suite_state = "fail"
+    ran = suite_state(state, head, suite)
+    if ran == "fail":
         failures.append("suite failed")
-    elif suite.get("result") == "PASS" and type(suite.get("exit")) is int and suite["exit"] == 0:
-        suite_state = "pass"
-    else:
-        suite_state = "incomplete"
-    if suite_state not in ("pass", "fail"):
-        missing.append("suite " + suite_state)
-    if suite and (suite.get("before") != [] or suite.get("uncommitted") != []):
+    elif ran != "pass":
+        missing.append("suite " + ran)
+    if suite and not on_commit_alone(suite):
         missing.append("clean tree before and after suite required")
 
     reviewed = review_state(review, head, dropped)
@@ -151,12 +159,12 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
     failures += [f"{ac} not met" for ac in unmet]
     if len(met) != len(ids):
         missing.append("unverified criteria: " + ", ".join(ac for ac in ids if ac not in met))
-    accepted, refused = judged(verdicts.get("proof", {}), [task["id"] for task in state["tasks"]])
+    accepted, refused = judged(verdicts.get("proof", {}), [*(task["id"] for task in state["tasks"]), FIX])
     failures += [f"the reviewer rejects the proof of {tid}" for tid in refused]
     if unread := [f"{tid} ({reason})" for tid, reason in proof["weak"].items() if tid not in accepted + refused]:
         missing.append("a reviewer has to read the test of " + ", ".join(unread))
     return {"result": "FAIL" if failures else "INCOMPLETE" if missing else "PASS",
-            "scope": "build", "reasons": failures + missing, "suite": suite_state, "review": reviewed,
+            "scope": "build", "reasons": failures + missing, "suite": ran, "review": reviewed,
             "dirty": dirty, "criteria": {"met": met, "total": len(ids)}}
 
 

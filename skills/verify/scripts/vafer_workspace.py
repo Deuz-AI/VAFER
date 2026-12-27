@@ -4,6 +4,8 @@ import os
 import re
 import stat
 
+FIX = "R1"  # the one correction after the branch review: it has records like a task, but is no task of the plan
+
 
 def redirected(path):
     try:
@@ -63,9 +65,10 @@ def output_names(scope=None, tasks=()):
         names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
                   "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
                   "card.md", "removed.json", "removed.json.tmp", "parked.index", "parked.index.lock", "logs/suite.log"]
-        for task in tasks:
-            names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log",
-                                                            "-removed.log", "-emptied.log", "-parked.patch")]
+        gate = ".log", "-removed.log", "-emptied.log", "-parked.patch"
+        for tid in dict.fromkeys(task["id"] for task in tasks if task["id"] != FIX):
+            names += [f"logs/{tid}{suffix}" for suffix in (*gate, "-debug.md", "-review.json", "-red.log")]
+        names += [f"logs/{FIX}{suffix}" for suffix in (*gate, "-notes.md")]
     return names
 
 

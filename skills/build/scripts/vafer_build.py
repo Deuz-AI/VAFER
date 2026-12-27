@@ -11,8 +11,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       as {id, title, files, needs, risk, effort}; held: the files of parked tasks, which no other task may touch.
       Refuses a dirty tree, creates vafer-build/<run name> when on main or master, records the base and resumes
       from <run>/ledger.jsonl. --python is the launcher in the commands that a brief prints; a resume keeps it.
-  brief <run> implement|check|review [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
-      It changes no project file and refuses when the role has nothing to do now.
+  brief <run> implement|check|review|fix [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
+      It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
+      the shorter brief that judges it.
   gate <run> --tasks T1 [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
       -> {ok, results, passed, failed, stray}. --blocked records a failed attempt without a test.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
@@ -24,6 +25,13 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
       When git refuses the commit, the index is again what it was. The second failed attempt parks the task: its edits
       move to logs/<id>-parked.patch, which git apply restores, and its files go back to HEAD.
+  gate <run> --fix [--exempt "<reason>"] [--timeout 1800]  or  gate <run> --fix --blocked [--reason "..."]
+      -> the same object for the one correction after a current branch review with open points, recorded as task R1.
+      It may change every file the plan declares and runs the Run lines of the tasks that declare a changed file, or
+      the Suite line when that had failed at this HEAD, which then counts as the run without the change. A pass is
+      committed as "R1: Fix review findings". A failure is final: the edits move to logs/R1-parked.patch and the tree
+      returns to HEAD. With --exempt the proof is weak and the next review has to judge the reason. Nothing changed but
+      logs/R1-notes.md written: status rejected, exit 0.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
       uncommitted}, proof}. proof: {proven: [ids], weak: {id: reason}, exempt: {id: reason}, unrecorded: [ids]}.
       Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
@@ -31,7 +39,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
   doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory. Like status they report files an
       interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
-      declined, result, reasons, criteria, proof, patches, unrecorded, card}; patches: {id: file} of the parked tasks;
+      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, card}; to_fix: findings of severity high or
+      medium, criteria and tests judged met false and a failed suite, 0 once the correction was used or while a task
+      is open; patches: {id: file} of the parked tasks and a failed correction;
       unrecorded: commits since base that the gate did not make. A weak task needs an entry under proof in review.json.
       Exit 1 on FAIL or INCOMPLETE. Writes verify.json and card.md, the evidence for each requirement. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
@@ -49,15 +59,13 @@ sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_brief import cmd_brief
 from vafer_card import render
 from vafer_delivery import DIFF, changed, git, git_run, inspect_run, interrupted, pending_reviews, record
+from vafer_fix import cmd_fix, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
-from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, norm_path, read_text
+from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, read_text
 from vafer_proof import restore
 from vafer_run import Refuse, branch_of, current_inputs, is_ancestor, ledger, load, patches, proofs, task_groups, unrecorded
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
-from vafer_workspace import check_fresh_build, output_dir, pending_inputs, prepare_output
-
-HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
-RANK = {"low": 1, "medium": 2, "high": 3}
+from vafer_workspace import FIX, check_fresh_build, output_dir, pending_inputs, prepare_output
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
@@ -160,38 +168,6 @@ def cmd_package(run: Path, timeout: int):
                "files": len(git(repo, "diff", "--name-only", rng).splitlines()), "suite": suite,
                "proof": proofs(run, state, task_groups(run, state)["done"])}
 
-def hunks(repo, base: str) -> dict:
-    """New-side line ranges per file of base..HEAD, as the reviewer saw them in diff.patch."""
-    out, cur = {}, None
-    for line in (git(repo, *DIFF, f"{base}..HEAD") if is_ancestor(repo, base) else "").splitlines():
-        if line.startswith("+++ "):
-            name = line[4:].rstrip("\t")
-            cur = name[2:] if name.startswith("b/") else None
-        elif (m := HUNK.match(line)) and cur:
-            start, count = int(m[1]), int(m[2] if m[2] is not None else 1)
-            out.setdefault(cur, []).append((start, start + count - 1))
-    return out
-
-def review_findings(review: dict, repo: str, ranges: dict):
-    kept, dropped = {}, 0
-    for f in review.get("findings") if isinstance(review.get("findings"), list) else []:
-        f = f if isinstance(f, dict) else {}  # a finding that is not an object has no place: dropped
-        name = norm_path(str(f.get("file", "")))
-        if "\0" in name:
-            dropped += 1
-            continue
-        if Path(name).is_absolute() and Path(name).resolve().is_relative_to(repo):
-            name = Path(name).resolve().relative_to(repo).as_posix()
-        m = re.match(r"\s*(\d+)", str(f.get("line", "")))
-        if not m or not any(a <= int(m[1]) <= b for a, b in ranges.get(name, [])):
-            dropped += 1
-            continue
-        one = kept.setdefault((name, int(m[1])), {**f, "file": name, "line": int(m[1]), "merged": 0})
-        one["merged"] += 1
-        if RANK.get(str(f.get("severity")), 0) > RANK.get(str(one.get("severity")), 0):
-            one.update(severity=f["severity"], claim=f.get("claim"), evidence=f.get("evidence"))
-    return list(kept.values()), dropped, review.get("declined") or []
-
 def cmd_status(run: Path):
     state = load(run, reporting=True)
     repo = state["repo"]
@@ -216,6 +192,12 @@ def cmd_status(run: Path):
         verdict["reasons"].append(f"a gate was interrupted, {cut['marker']} names files to put back: {cut['next']}")
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
+    history = ledger(run)
+    points = open_points(state, head, groups, history, suite, review, dropped)[0]
+    fix, saved = history.get(FIX, [{}])[-1], list(groups["parked"])
+    if fix.get("status") == "fail" and fix.get("head") == head:  # the verdict stays, for the commit is the same
+        verdict["reasons"].append(f"the correction failed: {fix.get('reason')}")
+        saved.append(FIX)
     k = len(suite["uncommitted"]) if isinstance(suite.get("uncommitted"), list) else 0
     rest = ", ".join(f"{len(v)} {k}" for k, v in groups.items() if k != "done" and v)
     line = (f"vafer:build {len(groups['done'])}/{len(state['tasks'])} tasks done" + (f" ({rest})" if rest else "")
@@ -226,10 +208,9 @@ def cmd_status(run: Path):
     ac = verdict["criteria"]
     testable = [t for t in state["tasks"] if t["id"] not in proof["exempt"]
                 and (t["id"] in groups["done"] or not exempt_reason(t.get("proof")))]
-    line += (f", {len(ac['met'])}/{ac['total']} criteria, {len(proof['proven'])}/{len(testable)} tests proven"
+    line += (f", {len(ac['met'])}/{ac['total']} criteria, {sum(tid != FIX for tid in proof['proven'])}/{len(testable)} tests proven"
              f", {verdict['result']}")
-    history = ledger(run)
-    report = {**verdict, "line": line, "proof": proof, **groups, "patches": patches(run, state, groups["parked"]),
+    report = {**verdict, "line": line, "to_fix": len(points), "proof": proof, **groups, "patches": patches(run, state, saved),
         "unrecorded": unrecorded(state, history), "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
         "declined": declined, "interrupted": cut, "card": str(run / "card.md")}
@@ -238,6 +219,18 @@ def cmd_status(run: Path):
     card = render(state, report, texts, review, history, len(testable))
     (run / "card.md").write_text(card, encoding="utf-8", newline="\n")
     return save_report(run, report)
+
+def gate(a):
+    """One task, or with --fix the correction after the branch review."""
+    if a.fix:
+        if a.tasks or a.blocked:
+            raise Refuse("--fix takes no task")
+        return cmd_fix(a.run, a.timeout or 1800, a.exempt, a.blocked is not None, a.reason)
+    if a.exempt is not None:
+        raise Refuse("--exempt belongs to --fix; a task has its Proof line in the plan")
+    if a.blocked == "":
+        raise Refuse("name the task after --blocked")
+    return cmd_gate(a.run, items(a.tasks, r"[,;\s]+"), a.timeout or 600, items(a.blocked), a.reason)
 
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
@@ -250,10 +243,13 @@ def main(argv=None) -> int:
         for place in places:
             p.add_argument(place, type=Path)
         if name in ("gate", "package"):
-            p.add_argument("--timeout", type=int, default=600 if name == "gate" else 1800)
+            p.add_argument("--timeout", type=int, default=None if name == "gate" else 1800)
     sub.choices["start"].add_argument("--python")
-    for option in ("--tasks", "--blocked", "--reason"):
+    for option in ("--tasks", "--reason"):
         sub.choices["gate"].add_argument(option, default="")
+    sub.choices["gate"].add_argument("--blocked", nargs="?", const="")
+    sub.choices["gate"].add_argument("--fix", action="store_true")
+    sub.choices["gate"].add_argument("--exempt")
     sub.choices["brief"].add_argument("role")
     sub.choices["brief"].add_argument("--task")
     try:
@@ -261,7 +257,7 @@ def main(argv=None) -> int:
         code, out = {"doctor": lambda: inspect_run(a.run), "finish": lambda: inspect_run(a.run),
                      "lint": lambda: cmd_lint(a.plan),
                      "start": lambda: cmd_start(a.run, a.plan, a.repo, a.python),
-                     "gate": lambda: cmd_gate(a.run, items(a.tasks, r"[,;\s]+"), a.timeout, items(a.blocked), a.reason),
+                     "gate": lambda: gate(a),
                      "brief": lambda: (0, cmd_brief(a.run, a.role, a.task)),
                      "package": lambda: cmd_package(a.run, a.timeout), "status": lambda: cmd_status(a.run)}[a.cmd]()
     except (Refuse, OSError, ValueError) as exc:

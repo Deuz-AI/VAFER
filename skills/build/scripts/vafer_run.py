@@ -9,7 +9,7 @@ from vafer_delivery import git, git_run, pending_reviews
 from vafer_plan import fingerprint, read_text
 from vafer_proof import proof_report, restore
 from vafer_verify import read_record
-from vafer_workspace import output_dir
+from vafer_workspace import FIX, output_dir
 
 
 class Refuse(Exception):
@@ -92,9 +92,15 @@ def task_groups(run, state):
     return groups
 
 
+def correction(state, history):
+    """The ledger entry of the correction after the branch review, provided that its commit is on the branch."""
+    entry = history.get(FIX, [{}])[-1]
+    return entry if passed(state, {"run": entry.get("cmd")}, entry) else None
+
+
 def proofs(run, state, done, review=None):
     history = ledger(run)
-    return proof_report(state, {tid: history[tid] for tid in done}, review or {})
+    return proof_report(state, {tid: history[tid] for tid in [*done, *([FIX] if correction(state, history) else [])]}, review or {})
 
 
 def check_ready(run, state, task, groups, history):
@@ -112,7 +118,7 @@ def check_ready(run, state, task, groups, history):
 
 
 def patches(run, state, parked) -> dict:
-    """The saved edits per parked task."""
+    """The saved edits per parked task or failed correction."""
     return {tid: str(path) for tid in parked if (path := run / "logs" / f"{tid}-parked.patch").is_file()}
 
 

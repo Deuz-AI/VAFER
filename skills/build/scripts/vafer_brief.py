@@ -1,13 +1,14 @@
-"""Print the instructions for one role of a Build run: implement, check or review. The texts are in ../briefs."""
+"""Print the instructions for one role of a Build run: implement, check, review or fix. The texts are in ../briefs."""
 from __future__ import annotations
 
 from pathlib import Path
 import re
 
-from vafer_delivery import changed, has_text, interrupted, record
+from vafer_delivery import changed, git, has_text, interrupted, record
+from vafer_fix import TITLE, declared, edited, notes, to_solve
 from vafer_plan import criterion_texts, read_text
-from vafer_run import Refuse, check_ready, command, current_inputs, ledger, load, proofs, task_groups
-from vafer_workspace import output_dir
+from vafer_run import Refuse, check_ready, command, correction, current_inputs, ledger, load, proofs, task_groups
+from vafer_workspace import FIX, output_dir, prepare_output
 
 BRIEFS = Path(__file__).resolve().parents[1] / "briefs"
 FIELD = re.compile(r"\{\{(\w+)\}\}")
@@ -45,10 +46,11 @@ def implement(run, state, task, shared):
     retry = render("retry", {"reason": history[tid][-1].get("reason") or "no reason recorded",
                              "log": place(run / f"logs/{tid}.log"),
                              "debug": place(run / f"logs/{tid}-debug.md")}) if tid in groups["failed"] else ""
-    return {**shared, "goal": state.get("goal", ""), "consumes": "; ".join(task.get("consumes", [])),
-            "produces": "; ".join(task.get("produces", [])), "run_line": task["run"], "retry": retry,
-            "gate": command(state, run, "gate", f"--tasks {tid}"),
-            "blocked": command(state, run, "gate", f'--blocked {tid} --reason "<sentence>"')}
+    return "implement", {
+        **shared, "goal": state.get("goal", ""), "consumes": "; ".join(task.get("consumes", [])),
+        "produces": "; ".join(task.get("produces", [])), "run_line": task["run"], "retry": retry,
+        "gate": command(state, run, "gate", f"--tasks {tid}"),
+        "blocked": command(state, run, "gate", f'--blocked {tid} --reason "<sentence>"')}
 
 
 def check(run, state, task, shared):
@@ -62,19 +64,35 @@ def check(run, state, task, shared):
     exempt = proof.get("reason", "") if proof.get("result") == "exempt" else ""
     logs = {key: run / f"logs/{tid}{suffix}.log" for key, suffix in
             (("log", ""), ("removed", "-removed"), ("emptied", "-emptied"))}
-    return {**shared, "commit": entry["commit"], "exempt": exempt, "review": place(run / f"logs/{tid}-review.json"),
-            **{key: place(path) if has_text(path) and not (exempt and key != "log") else "" for key, path in logs.items()}}
+    return "check", {
+        **shared, "commit": entry["commit"], "exempt": exempt, "review": place(run / f"logs/{tid}-review.json"),
+        **{key: place(path) if has_text(path) and not (exempt and key != "log") else "" for key, path in logs.items()}}
 
 
 def review(run, state, task, shared):
-    titles = {t["id"]: t["title"] for t in state["tasks"]}
+    """The whole branch, or the correction alone while nothing was committed after it."""
+    titles, history = {FIX: TITLE, **{t["id"]: t["title"] for t in state["tasks"]}}, ledger(run)
     proof = proofs(run, state, task_groups(run, state)["done"])
-    return {**shared, "plan": place(state["plan"]), "package": command(state, run, "package"),
-            **{key: bullets(f"{tid} {titles[tid]}: {reason}" for tid, reason in proof[key].items())
-               for key in ("weak", "exempt")}}
+    shared = {**shared, "package": command(state, run, "package")}
+    fix, made = history.get(FIX, [{}])[-1], correction(state, history)
+    corrected = made["commit"] if made else fix.get("head") if fix.get("status") == "rejected" else None
+    if corrected == git(state["repo"], "rev-parse", "HEAD"):
+        return "recheck", {**shared, "commit": made["commit"] if made else "", "items": bullets(fix.get("points", [])),
+                           "notes": place(notes(run)) if has_text(notes(run)) else "",
+                           "weak": proof["weak"].get(FIX) or proof["exempt"].get(FIX, "")}
+    return "review", {**shared, **{key: bullets(f"{tid} {titles[tid]}: {reason}" for tid, reason in proof[key].items())
+                                   for key in ("weak", "exempt")}}
 
 
-ROLES = {"implement": implement, "check": check, "review": review}
+def fix(run, state, task, shared):
+    points = to_solve(run, state)
+    edited(state)
+    prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the notes yet
+    return "fix", {**shared, "items": bullets(points), "files": ", ".join(declared(state)), "notes": place(notes(run)),
+                   "gate": command(state, run, "gate", "--fix")}
+
+
+ROLES = {"implement": implement, "check": check, "review": review, "fix": fix}
 
 
 def cmd_brief(run: Path, role: str, task=None) -> str:
@@ -87,17 +105,17 @@ def cmd_brief(run: Path, role: str, task=None) -> str:
     if not current_inputs(state):
         raise Refuse("plan or spec changed or unverified, start a new run")
     found = None
-    if role != "review":
+    if role in ("implement", "check"):
         found = next((t for t in state["tasks"] if t["id"] == task), None)
         if not found:
             raise Refuse(f"unknown task id: {task}" if task else f"name the task for {role} with --task")
     run = output_dir(state["repo"], run)
     texts = criterion_texts(read_text(state["spec"])) if state.get("spec") else {}
     ids = found.get("covers", []) if found else state.get("criteria", [])
-    shared = {"repo": place(state["repo"]), "run": place(run), "spec": place(state.get("spec")),
+    shared = {"repo": place(state["repo"]), "run": place(run), "plan": place(state["plan"]), "spec": place(state.get("spec")),
               "criteria": bullets(f"{ac}: {texts.get(ac, '')}" for ac in ids), "status": command(state, run, "status")}
     if found:
         shared.update(id=found["id"], title=found["title"], files=", ".join(found["files"]), do=found["do"])
-    text = render(role, ROLES[role](run, state, found, shared))
+    text = render(*ROLES[role](run, state, found, shared))
     record(run, state, "brief", "ready", found and found["id"], reason=f"printed the {role} brief")
     return text

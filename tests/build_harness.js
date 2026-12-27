@@ -1,17 +1,17 @@
 // Runs skills/build/workflows/build.js offline and plays its agents.
 // Usage: node build_harness.js <script> <scenario json>; prints {result, calls, logs} as JSON.
 // Labels in a scenario: start, impl:T1, fix:T1 (second attempt), record:T1 (the runner that settles an attempt),
-// check:T1, review.
+// check:T1, review, correct (the one fix of its findings), record:R1, recheck (the review of that fix).
 //   fail: [label]        the agent dies; in integration mode after the command it was told to run
 //   none: [label]        an implementer that ends without running the gate
 // Without edits every answer is made up:
 //   start                what the start runner returns; null makes the runner fail
-//   gateFails: {T1: 2}   T1 fails its first two gates.   refused: {label: message}   a command exited 2
+//   gateFails: {T1: 2}   T1 fails its first two gates; R1 is the correction.   refused: {label: message}   a command exited 2
 //   recorded: [T1]       the ledger holds a pass for T1 when the runner asks.   recordError: message
-//   stray, review        fields for the answers of implementers and of the reviewer
+//   stray, review, recheck   fields for the answers of implementers and of the two reviewers
 // With edits the real script runs: the commands come from the prompts and from the briefs they print.
-//   edits: {T1: {file: text}}, or a list with one such object per attempt
-//   evidence: criteria for review.json.   litter: {label: file}   an undeclared file left after the gate
+//   edits: {T1: {file: text}, R1: {...}}, or a list with one such object per attempt
+//   evidence: criteria for review.json.   findings: those of the first review.   litter: {label: file}   an undeclared file left after the gate
 const fs = require('fs')
 const path = require('path')
 const { spawnSync } = require('child_process')
@@ -23,7 +23,7 @@ const logs = []
 const fails = { ...(scenario.gateFails || {}) }
 const attempts = {}
 const listed = (key, label) => (scenario[key] || []).includes(label)
-const ROLE = { impl: 'implement', fix: 'implement', check: 'check', review: 'review' }
+const ROLE = { impl: 'implement', fix: 'implement', check: 'check', review: 'review', correct: 'fix', recheck: 'review' }
 
 // The first line of a prompt or brief that calls this command of the script, without the launcher.
 function commandIn(text, command) {
@@ -35,7 +35,7 @@ function commandIn(text, command) {
 
 function briefCommand(kind, who, prompt) {
   const [run, role, ...rest] = commandIn(prompt, 'brief')
-  const wanted = who ? `--task ${who}` : ''
+  const wanted = who && who !== 'R1' ? `--task ${who}` : ''
   if (role !== ROLE[kind] || rest.join(' ') !== wanted) throw new Error(`wrong brief for ${kind} ${who}: ${role} ${rest.join(' ')}`)
   return [run, role, ...rest]
 }
@@ -66,16 +66,18 @@ function integrationStep(kind, who, prompt, call) {
     fs.writeFileSync(found(/^- Write (.+-review\.json) /m), JSON.stringify(review))
     return { met: !follow(brief.text, 'status').json.pending_reviews.includes(who) }
   }
-  if (kind === 'review') {
-    const nothing = { suite_exit: null, suite_last_line: '', findings: 0, declined: 0, verdict: 'INCOMPLETE' }
+  if (kind === 'review' || kind === 'recheck') {
+    const nothing = { suite_exit: null, suite_last_line: '', findings: 0, declined: 0, verdict: 'INCOMPLETE', to_fix: 0 }
     if (error) return { ...nothing, package_error: error }
     const pkg = follow(brief.text, 'package').json
     if (pkg.error) return { ...nothing, package_error: pkg.error }
     const proof = Object.fromEntries(Object.keys(pkg.proof.weak).map((t) => [t, { met: true, evidence: 'read the test of ' + t }]))
-    const record = { head: pkg.head, criteria: scenario.evidence || {}, proof, findings: [], declined: [] }
+    const findings = (kind === 'review' && scenario.findings) || []
+    const record = { head: pkg.head, criteria: scenario.evidence || {}, proof, findings, declined: [] }
     fs.writeFileSync(brief.text.match(/Write (.+review\.json)$/m)[1], JSON.stringify(record))
     const report = follow(brief.text, 'status').json
-    return { ...nothing, package_error: '', suite_exit: pkg.suite.exit, suite_last_line: pkg.suite.last_line, verdict: report.result }
+    return { ...nothing, package_error: '', suite_exit: pkg.suite.exit, suite_last_line: pkg.suite.last_line,
+      findings: findings.length, verdict: report.result, to_fix: report.to_fix }
   }
   if (error) return { gate: 'refused', reason: error, stray: [], rulings: [] }
   const all = [].concat(scenario.edits[who])
@@ -96,26 +98,31 @@ function integrationStep(kind, who, prompt, call) {
 }
 
 const PHASES = { 'Prepare the workspace': 'start', 'Implement the plan': 'impl', 'Repair failed checks': 'fix',
-  'Review risky changes': 'check', 'Review the branch': 'review' }
+  'Review risky changes': 'check', 'Review the branch': 'review', 'Fix review findings': 'correct' }
 
 async function agent(prompt, opts = {}) {
   const display = opts.label
-  const [who, action] = display.split(' · ')
+  const [first, action] = display.split(' · ')
   if (!PHASES[opts.phase]) throw new Error('unexpected phase ' + opts.phase)
-  const kind = /^(Record the result|Sonucu)/.test(action || '') ? 'record' : PHASES[opts.phase]
-  const label = action ? kind + ':' + who : kind
+  let kind = /^(Record the result|Sonucu)/.test(action || '') ? 'record' : PHASES[opts.phase]
+  if (kind === 'correct' && /^(Record|Düzeltmenin)/.test(display)) kind = 'record'
+  if (kind === 'correct' && /^(Review|Düzeltmeyi)/.test(display)) kind = 'recheck'
+  const who = action ? first : opts.phase === 'Fix review findings' && kind !== 'recheck' ? 'R1' : ''
+  const label = who && kind !== 'correct' ? kind + ':' + who : kind
   const call = { display, label, phase: opts.phase, effort: opts.effort, model: opts.model, prompt }
   calls.push(call)
-  if (scenario.edits) return integrationStep(kind, action ? who : '', prompt, call)
-  if (ROLE[kind]) briefCommand(kind, action ? who : '', prompt)
+  if (scenario.edits) return integrationStep(kind, who, prompt, call)
+  if (ROLE[kind]) briefCommand(kind, who, prompt)
   if (listed('fail', label)) throw new Error('stub failure')
   if (kind === 'start') return scenario.start
   if (kind === 'check') return { met: true }
-  if (kind === 'review') return { package_error: '', suite_exit: 0, suite_last_line: 'OK', findings: 1, declined: 0, verdict: 'PASS', ...scenario.review }
+  if (kind === 'review' || kind === 'recheck') {
+    return { package_error: '', suite_exit: 0, suite_last_line: 'OK', findings: 1, declined: 0, verdict: 'PASS', to_fix: 0, ...scenario[kind] }
+  }
   if (kind === 'record') {
     if (scenario.recordError) return { ok: false, error: scenario.recordError }
     const tokens = commandIn(prompt, 'gate')
-    const task = tokens[tokens.indexOf('--blocked') + 1]
+    const task = tokens.includes('--fix') ? 'R1' : tokens[tokens.indexOf('--blocked') + 1]
     const pass = listed('recorded', task)
     return { ok: pass, results: [{ task, status: pass ? 'pass' : 'fail', reason: pass ? '' : 'implementer blocked' }], stray: [] }
   }

@@ -499,8 +499,16 @@ class HygieneTest(BriefCase):
             self.assertEqual(self.gate()[0], 0)
             self.brief("check", "T1")
             self.brief("review")
+            head = self.cli("package", self.run)[1]["head"]
+            finding = {"file": "src/t1.py", "line": 1, "severity": "high", "claim": "Should be 2.", "evidence": "x = 1"}
+            (self.run / "review.json").write_text(json.dumps({"head": head, "findings": [finding]}), encoding="utf-8")
+            self.brief("fix")
+            self.write("src/t1.py", "x = 2\n")
+            self.assertEqual(self.cli("gate", self.run, "--fix", "--exempt", "a fixture")[0], 0)
+            self.brief("review")
         files = {path.stem: path.read_text(encoding="utf-8") for path in BRIEFS.glob("*")}
         self.assertEqual(set(files), set(seen))
+        self.assertLessEqual({"fix", "recheck"}, set(files))
         for name, text in files.items():
             with self.subTest(name):
                 self.assertLessEqual(len(text.split()), MAX_BRIEF_WORDS)

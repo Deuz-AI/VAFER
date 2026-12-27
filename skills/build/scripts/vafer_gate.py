@@ -32,18 +32,35 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason=""):
     if tid in groups["done"]:
         if changed(state["repo"]):
             raise Refuse("completed task has new edits")
-        return 0, {"ok": True, "results": [history[tid][-1]], "passed": ids, "failed": [], "stray": []}
+        return answer(state, tasks[tid], history[tid][-1])
     check_ready(run, state, tasks[tid], groups, history)
-    note = ": ".join(filter(None, ["implementer blocked", " ".join(reason.split())])) if blocked else ""
-    result = attempt(run, state, tasks[tid], timeout, note, last=tid in groups["failed"])
-    good = result["status"] == "pass"
-    return (0 if good else 1), {"ok": good, "results": [result], "failed": [] if good else ids, "passed": ids if good else [],
-                                "stray": sorted(set(changed(state["repo"])) - set(tasks[tid]["files"]))}
+    return answer(state, tasks[tid], attempt(run, state, tasks[tid], timeout, blocked_reason(reason) if blocked else "",
+                                             last=tid in groups["failed"]))
 
 
-def attempt(run, state, task, timeout, blocked, last) -> dict:
-    """Make and record one attempt. blocked is the reason when nothing can be tested. When the last attempt fails,
-    the task's edits move into a patch before the ledger says so: a gate killed in between can simply run again."""
+def blocked_reason(reason) -> str:
+    return ": ".join(filter(None, ["implementer blocked", " ".join(reason.split())]))
+
+
+def answer(state, task, entry):
+    """What gate prints for one recorded attempt."""
+    ids, good = [task["id"]], entry["status"] != "fail"
+    return (0 if good else 1), {"ok": good, "results": [entry], "failed": [] if good else ids,
+                                "passed": ids if entry["status"] == "pass" else [],
+                                "stray": sorted(set(changed(state["repo"])) - set(task["files"]))}
+
+
+def keep(run, state, entry):
+    """Write one attempt into the ledger."""
+    with open(run / "ledger.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    record(run, state, "gate", entry["result"], entry["task"])
+
+
+def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
+    """Make and record one attempt. blocked is the reason when nothing can be tested, more what else the ledger keeps.
+    When the last attempt fails, the task's edits move into a patch before the ledger says so: a gate killed in between
+    can simply run again."""
     log = run / "logs" / f"{task['id']}.log"
     commit = proof = None
     if blocked:
@@ -66,10 +83,8 @@ def attempt(run, state, task, timeout, blocked, last) -> dict:
     entry = {"task": task["id"], "status": "pass" if commit else "fail",
              "result": outcome if commit or outcome == "INCOMPLETE" else "FAIL", "commit": commit, "cmd": task["run"],
              "exit": code, "seconds": seconds, "fingerprint": state["fingerprint"],
-             **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {})}
-    with open(run / "ledger.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    record(run, state, "gate", entry["result"], task["id"])
+             **({"proof": proof} if proof else {}), **({"reason": reason} if reason else {}), **(more or {})}
+    keep(run, state, entry)
     return {**entry, "log": str(log), **({"patch": patch} if patch else {}),
             **({} if commit else {"tail": "\n".join(read_text(log).splitlines()[-TAIL:])})}
 

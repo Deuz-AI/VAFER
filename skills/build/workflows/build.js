@@ -8,6 +8,7 @@ export const meta = {
     { title: 'Repair failed checks', detail: 'one fresh agent for a task that failed its first gate' },
     { title: 'Review risky changes', detail: 'check the task commit against its requirements' },
     { title: 'Review the branch', detail: 'package the branch, run the suite, one reviewer reads the diff' },
+    { title: 'Fix review findings', detail: 'only when the review leaves points open: one agent corrects them once, one reviews the correction' },
   ],
 }
 
@@ -41,7 +42,7 @@ const START = obj(['ok'], {
 })
 const GATE = obj(['ok'], {
   ok: bool, error: str('the error text when the script refused'),
-  results: list(obj(['task', 'status'], { task: str(), status: { type: 'string', enum: ['pass', 'fail'] }, reason: str() })),
+  results: list(obj(['task', 'status'], { task: str(), status: { type: 'string', enum: ['pass', 'fail', 'rejected'] }, reason: str() })),
   stray: strs,
 })
 const WORK = obj(['gate', 'reason', 'stray', 'rulings'], {
@@ -51,8 +52,9 @@ const WORK = obj(['gate', 'reason', 'stray', 'rulings'], {
   rulings: list(str(), "each choice the task left open, as 'decided X because Y; cost if wrong Z'"),
 })
 const CHECK = obj(['met'], { met: bool, reason: str('what is missing when met is false') })
-const REVIEW = obj(['package_error', 'suite_exit', 'suite_last_line', 'findings', 'declined', 'verdict'], {
+const REVIEW = obj(['package_error', 'suite_exit', 'suite_last_line', 'findings', 'declined', 'verdict', 'to_fix'], {
   verdict: { type: 'string', enum: ['PASS', 'FAIL', 'INCOMPLETE'], description: 'result as status printed it, also on exit 1; INCOMPLETE when status is missing or refused' },
+  to_fix: { type: 'integer', description: 'to_fix as status printed it; 0 when status is missing or refused' },
   package_error: str('the error text when the brief or package refused; empty otherwise'),
   suite_exit: { type: ['integer', 'null'], description: 'the suite exit code package printed; null on a timeout or when package refused' },
   suite_last_line: str(), findings: { type: 'integer', description: 'how many you wrote' }, declined: { type: 'integer', description: 'how many you wrote' },
@@ -64,7 +66,7 @@ ${what} It can take several minutes: give your shell tool its longest timeout, o
 It prints one JSON object on stdout. Copy its fields into the structured output exactly as printed. If it printed no JSON, reply with ok false and the error text you saw.`
 
 // Every working agent gets its instructions from the script, so a session and Codex can use the same ones.
-const ROLES = { implement: 'implementer', check: 'independent reviewer', review: 'reviewer' }
+const ROLES = { implement: 'implementer', check: 'independent reviewer', review: 'reviewer', fix: 'corrector' }
 const follow = (role, id) => `You are the ${ROLES[role]} of ${id ? 'task ' + id : 'the finished branch'} in a build run. Run this command:
 ${cmd(`brief "${run}" ${role}${id ? ' --task ' + id : ''}`)}
 Follow the brief it prints from start to finish. It is your instruction for this task.
@@ -114,21 +116,28 @@ const reviewTask = async (id) => {
   return `review required for ${id}${result && result.reason ? ': ' + result.reason : ''}`
 }
 
-// One attempt at a task, as {gate, reason, stray}. The script's record settles it when the agent ends without a result.
+// What the gate made of an agent's work, as {gate, reason, stray}. The script's record settles it when the agent ends
+// without a result. flags name the attempt for the script.
+const settle = async (work, id, flags, label, step) => {
+  if (work) (work.rulings || []).forEach((ruling) => rulings.push({ task: id, ruling }))
+  if (work && ['pass', 'fail', 'refused'].includes(work.gate)) return work
+  const g = await ask(RUNNER(`gate "${run}" ${flags} --reason "the agent ended without a result"`, 'It records a failed attempt, or returns the result the script already has.'),
+    { label, phase: step, schema: GATE, effort: 'low' })
+  const entry = g && !g.error && (g.results || []).find((x) => x.task === id)
+  if (!entry) return { gate: 'refused', reason: (g && g.error) || 'no record of the attempt' }
+  return { gate: g.ok && entry.status !== 'fail' ? 'pass' : 'fail', reason: entry.reason, stray: g.stray }
+}
+const noteStray = (work) => { for (const f of work.stray || []) if (!declared.has(f)) stray.add(f) }
+
+// One attempt at a task.
 const attempt = async (t, last) => {
   const step = last ? 'Repair failed checks' : 'Implement the plan'
   phase(step)
   const action = last ? say('Düzelt', 'Fix') : say('Uygula', 'Implement')
   const work = await ask(follow('implement', t.id), { label: [t.id, action, short(t.title)].filter(Boolean).join(' · '), phase: step, schema: WORK,
     effort: last ? 'high' : ['low', 'medium', 'high'].includes(t.effort) ? t.effort : 'medium' })
-  if (work) (work.rulings || []).forEach((ruling) => rulings.push({ task: t.id, ruling }))
-  if (work && ['pass', 'fail', 'refused'].includes(work.gate)) return work
-  const label = t.id + ' · ' + (last ? say('Sonucu yeniden kaydet', 'Record the result again') : say('Sonucu kaydet', 'Record the result'))
-  const g = await ask(RUNNER(`gate "${run}" --blocked ${t.id} --reason "the agent ended without a result"`, 'It records a failed attempt, or returns the pass the task already has.'),
-    { label, phase: step, schema: GATE, effort: 'low' })
-  const entry = g && !g.error && (g.results || []).find((x) => x.task === t.id)
-  if (!entry) return { gate: 'refused', reason: (g && g.error) || 'no record of the attempt' }
-  return { gate: g.ok && entry.status === 'pass' ? 'pass' : 'fail', reason: entry.reason, stray: g.stray }
+  const record = last ? say('Sonucu yeniden kaydet', 'Record the result again') : say('Sonucu kaydet', 'Record the result')
+  return settle(work, t.id, '--blocked ' + t.id, t.id + ' · ' + record, step)
 }
 
 for (const id of S.pending_reviews || []) {
@@ -146,7 +155,7 @@ for (const t of todo) {
   for (const last of retrying.has(id) ? [true] : [false, true]) {
     work = await attempt(t, last)
     if (work.gate === 'refused') return stop(`${id} was refused: ${work.reason || 'no message'}`)
-    for (const f of work.stray || []) if (!declared.has(f)) stray.add(f)
+    noteStray(work)
     if (work.gate === 'pass') break
     log(`${id}: ${short(work.reason)}`)
   }
@@ -160,12 +169,33 @@ for (const t of todo) {
   if (open) return stop(open)
 }
 
+// The one correction of the open points, and its review. Returns null when the first verdict stands.
+let fix = null
+const correct = async () => {
+  const step = 'Fix review findings'
+  phase(step)
+  const work = await settle(
+    await ask(follow('fix'), { label: say('Bulguları düzelt', 'Fix the findings'), phase: step, schema: WORK, effort: 'high' }),
+    'R1', '--fix --blocked', say('Düzeltmenin sonucunu kaydet', 'Record the correction'), step)
+  noteStray(work)
+  fix = { gate: work.gate, reason: work.reason || '' }
+  if (work.gate !== 'pass') {
+    log(say('Düzeltme olmadı: ', 'The correction failed: ') + short(work.reason))
+    return null
+  }
+  return { review: await ask(follow('review'), { label: say('Düzeltmeyi incele', 'Review the correction'), phase: step, schema: REVIEW, effort: 'high' }) }
+}
+
 let review = null
 if (A.review === false) log(say('İnceleme kapalı', 'Review disabled'))
 else if (S.verified || !done.length) log(say('Yeni değişiklik yok', 'No new changes to review'))
 else {
   phase('Review the branch')
   review = await ask(follow('review'), { label: say('Dalın tamamını incele', 'Review the full branch'), phase: 'Review the branch', schema: REVIEW, effort: 'high' })
+  if (review && !review.package_error && review.to_fix > 0 && !parked.length && !skipped.length && !dropped.length) {
+    const second = await correct()
+    if (second) review = second.review // it judges the new commit, so it replaces the first one even when it failed
+  }
 }
 const reviewed = review && !review.package_error
 const complete = done.length > 0 && !parked.length && !skipped.length && !dropped.length && !stray.size
@@ -176,5 +206,6 @@ return {
   workflow_ok: Boolean(A.review === false || S.verified || !done.length || reviewed),
   ok, result: ok ? 'PASS' : parked.length || verdict === 'FAIL' ? 'FAIL' : 'INCOMPLETE',
   suite: review && !review.package_error ? { exit: review.suite_exit, last_line: review.suite_last_line } : null,
-  review: review ? { findings: review.findings, declined: review.declined, error: review.package_error || '' } : null,
+  review: review ? { findings: review.findings, declined: review.declined, to_fix: review.to_fix, error: review.package_error || '' } : null,
+  fix, // {gate, reason} of the one correction, or null
 }

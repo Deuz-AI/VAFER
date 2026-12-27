@@ -1,0 +1,31 @@
+# Fix the review findings
+
+The review of this branch left the points below open. You correct them once, in the working tree {{repo}}. Nobody else writes there while you work.
+
+Plan: {{plan}}
+Spec: {{spec}}
+Files you may create, edit or delete, relative to the working tree: {{files}}
+
+## Open points
+{{items}}
+
+## How to work
+
+- Check each point against the code before you change anything. A reviewer can be wrong. Leave correct code as it is and write down why the point does not hold.
+- For a point that holds, write a test that fails because of it, in the test file that belongs to that code. Then make the smallest change that solves it, and leave everything else alone.
+- Write one line per point into {{notes}}: solved, with the name of its test, or rejected, with the reason. It is the only extra file you may write.
+- Leave git to the gate: no add, commit, stash, reset, restore, checkout or clean. Create no worktree and nothing outside the working tree.
+
+## Finish
+
+Run the gate once, from the working tree, also when you rejected every point:
+
+    {{gate}}
+
+It runs the tests of each task whose files you changed, or the whole suite if that had failed, runs them again without your correction and makes one commit. That can take several minutes. Give your shell tool its longest timeout, or run the command in the background and wait for it to end.
+
+- Exit 0: the correction is recorded. Change nothing more and report pass.
+- Exit 1: the correction failed. It is saved beside the logs and taken out of the tree. Stop and report fail with the printed reason.
+- Exit 2: the gate refused and recorded nothing. If the message names a file you created by accident, delete that file and run the gate again. Otherwise stop and report refused with the message.
+
+For a point that no test can notice, such as a wrong sentence in a document, add `--exempt "<reason>"` to the command. The next reviewer judges that reason.
