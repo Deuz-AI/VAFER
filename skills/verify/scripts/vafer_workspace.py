@@ -65,7 +65,7 @@ def output_names(scope=None, tasks=()):
                   "removed.json", "removed.json.tmp", "logs/suite.log"]
         for task in tasks:
             names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log",
-                                                            "-removed.log")]
+                                                            "-removed.log", "-emptied.log")]
     return names
 
 

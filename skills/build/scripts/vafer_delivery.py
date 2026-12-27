@@ -22,6 +22,13 @@ def record(run, state, action, result, task=None, actor=None, created=False,
         fh.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 
+def has_text(path):
+    try:
+        return bool(path.read_bytes().strip())
+    except OSError:
+        return False
+
+
 def pending_reviews(run, state, history, done):
     pending = []
     for task in state["tasks"]:
@@ -30,11 +37,12 @@ def pending_reviews(run, state, history, done):
             continue
         try:
             review = json.loads((run / f"logs/{tid}-review.json").read_text(encoding="utf-8-sig"))
-            for suffix in ("-red.log", ".log"):
-                with (run / f"logs/{tid}{suffix}").open("rb") as stream:
-                    if not any(line.strip() for line in stream):
-                        review = None
-                        break
+            proof = history[tid][-1].get("proof")
+            exempt = isinstance(proof, dict) and proof.get("result") == "exempt"
+            # the gate writes the removed log; a run from 0.9 has one saved by hand
+            if not has_text(run / f"logs/{tid}.log") or not (
+                    exempt or any(has_text(run / f"logs/{tid}{suffix}") for suffix in ("-removed.log", "-red.log"))):
+                review = None
         except (OSError, ValueError):
             review = None
         if not (isinstance(review, dict) and review.get("task") == tid

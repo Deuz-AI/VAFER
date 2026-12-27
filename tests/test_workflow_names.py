@@ -36,6 +36,9 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual([c["label"] for c in result["calls"]][:7],
                          ["start", "impl:T1", "gate:T1", "fix:T1", "regate:T1", "check:T1", "impl:T2"])
         self.assertEqual(len({c["display"] for c in result["calls"]}), len(result["calls"]))
+        check = next(c["prompt"] for c in result["calls"] if c["label"] == "check:T1")
+        self.assertIn("logs/T1-removed.log", check)
+        self.assertNotIn("T1-red.log", check)
         failed = build.WorkflowTest().play(start=start, fail=["check:T1"])
         self.assertFalse(failed["result"]["ok"])
         self.assertNotIn("impl:T2", [c["label"] for c in failed["calls"]])

@@ -545,6 +545,10 @@ class WorkflowTest(unittest.TestCase):
         impl = calls["impl:T2"]
         for part in ("docs/greet guide.md", OK, "Do not commit", "Do not create worktrees"):
             self.assertIn(part, impl)
+        self.assertIn("assert the new behaviour itself", impl)
+        for part in ("proof.weak", "proof.exempt", '"proof":{}'):
+            self.assertIn(part, calls["review"])
+        self.assertNotIn("red.log", " ".join(calls.values()))  # the gate writes the failing evidence
         self.assertIn("greet", calls["impl:T3"])  # Consumes reaches the brief
         self.assertIn('python "C:/s/vafer_build.py" package "C:/r/run"', calls["review"])
         self.assertIn("C:/r/run/review.json", calls["review"])

@@ -22,11 +22,15 @@ NEW = "def net(p):\n    return p - 10\n"
 CASE = "import unittest\nfrom price import net\n\n\nclass Price(unittest.TestCase):\n    def test_net(self):\n        "
 REAL = CASE + "self.assertEqual(net(50), 40)\n"
 VACUOUS = CASE + "net(5)\n        self.assertTrue(True)\n"
-# Dies at the start of the second run, as a killed gate would: no exception handler and no cleanup runs.
+# Dies at the start of the given rerun, as a killed gate would: no exception handler and no cleanup runs.
 KILLED = """import os, sys
 sys.path.insert(0, sys.argv.pop(1))
 import vafer_build, vafer_proof
-vafer_proof.run_cmd = lambda *a: os._exit(9)
+real, left = vafer_proof.run_cmd, [int(sys.argv.pop(1))]
+def run_cmd(*args):
+    left[0] -= 1
+    return real(*args) if left[0] else os._exit(9)
+vafer_proof.run_cmd = run_cmd
 vafer_build.main(sys.argv[1:])
 """
 
@@ -56,8 +60,8 @@ class ProofCase(build.RepoCase):
     def log(self, name="T1-removed"):
         return self.run / "logs" / f"{name}.log"
 
-    def kill(self):
-        out = subprocess.run([sys.executable, "-c", KILLED, str(build.SCRIPT.parent), "gate", str(self.run),
+    def kill(self, at=1):
+        out = subprocess.run([sys.executable, "-c", KILLED, str(build.SCRIPT.parent), str(at), "gate", str(self.run),
                               "--tasks", "T1"], capture_output=True)
         self.assertEqual(out.returncode, 9, out)
         self.assertTrue((self.run / "removed.json").is_file())
@@ -97,19 +101,20 @@ class VerdictTest(ProofCase):
         self.assertFalse((self.run / "removed.json").exists())
         self.assertEqual(build.git(self.repo, "status", "--porcelain", "-uall"), "")
 
-    def test_a_new_module_is_weak_and_the_reason_names_it(self):
+    def test_a_new_module_without_functions_is_weak_and_the_reason_names_it(self):
         self.begin()
-        self.write("price.py", NEW)
-        self.write("tests/test_price.py", REAL)
+        self.write("price.py", "TEN = 10\n")
+        self.write("tests/test_price.py", REAL.replace("import net", "import TEN").replace("net(50), 40", "TEN, 10"))
         code, out = self.gate()
         self.assertEqual(code, 0, out)
         result = self.ledger()[-1]["proof"]
         self.assertEqual(result["result"], "weak")
         self.assertIn("No module named 'price'", result["reason"])
         self.assertNotIn("\n", result["reason"])
+        self.assertFalse(self.log("T1-emptied").exists())
 
     def test_a_hang_without_the_change_ends_inside_the_limit_and_is_weak(self):
-        self.price("import time\n" + REAL.replace("self.assert", "time.sleep(60 if net(50) == 50 else 0)\n        self.assert"))
+        self.price("import time\n" + REAL.replace("self.assert", "time.sleep(0 if net(50) == 40 else 60)\n        self.assert"))
         code, out = self.gate("--timeout", "6")
         self.assertEqual(code, 0, out)
         result = self.ledger()[-1]["proof"]
@@ -147,6 +152,7 @@ class VerdictTest(ProofCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.ledger()[-1]["proof"]["result"], "weak")
         self.assertIn("alias.md", self.ledger()[-1]["proof"]["reason"])
+        self.assertIn("Not run without the change: alias.md", self.log().read_text(encoding="utf-8"))
 
     def test_what_counts_as_a_failed_assertion(self):
         proven = ("FAIL: test_net (test_price.Price)", "AssertionError: 50 != 40", "AssertionError",
@@ -204,6 +210,274 @@ class ExemptTest(ProofCase):
         for good in (None, "exempt: refactor", "Exempt: yalnızca belge", "`exempt: docs only`"):
             self.assertEqual(flags(good), [], good)
         self.assertEqual(flags("exempt: TODO"), ["placeholder"])
+
+
+DISCOUNT = "def discount(price, percent):\n    return price - price * percent / 100\n"
+DISCOUNT_RUN = "python -m unittest discover -s tests -p test_discount.py"
+
+
+def case(imports, *lines):
+    return (f"import unittest\n{imports}\n\n\nclass Case(unittest.TestCase):\n    def test_it(self):\n"
+            + "".join(f"        {line}\n" for line in lines))
+
+
+class EmptiedTest(ProofCase):
+    def new(self, source, *lines, imports="from discount import discount", name="discount.py", run=DISCOUNT_RUN):
+        """The task adds a module or changes the committed one, plus a test."""
+        self.begin(files=f"{name}, tests/test_discount.py", run=run)
+        self.write(name, "")
+        (self.repo / name).write_bytes(source if isinstance(source, bytes) else source.encode("utf-8"))
+        self.write("tests/test_discount.py", case(imports, *lines))
+
+    def result(self, expected, code=0):
+        got, out = self.gate()
+        self.assertEqual(got, code, out)
+        entry = self.ledger()[-1]
+        self.assertEqual(entry["proof"]["result"], expected, entry)
+        self.assertNotIn("\n", entry["proof"]["reason"])
+        return entry
+
+    def test_a_test_that_ignores_the_new_function_is_refused(self):
+        source = "def discount(price, percent):\n    return price + percent\n"
+        self.new(source, "discount(200, 10)", "self.assertTrue(True)")
+        entry = self.result("vacuous", code=1)
+        self.assertEqual(entry["reason"], "the test passes with discount emptied, so it proves nothing: "
+                                          "assert what they return or change")
+        self.assertEqual((entry["status"], entry["result"], entry["commit"]), ("fail", "FAIL", None))
+        self.assertEqual(entry["proof"]["exit"], 0)
+        self.assertEqual(build.git(self.repo, "rev-parse", "HEAD"), self.head)
+        self.assertEqual((self.repo / "discount.py").read_text(encoding="utf-8"), source)
+
+    def test_a_test_of_the_new_function_is_proven(self):
+        self.new(DISCOUNT, "self.assertEqual(discount(200, 10), 180)")
+        entry = self.result("proven")
+        self.assertEqual(entry["proof"]["reason"], "with discount emptied: AssertionError: None != 180")
+        self.assertEqual(entry["proof"]["exit"], 1)
+        self.assertIn("None != 180", self.log("T1-emptied").read_text(encoding="utf-8"))
+        self.assertIn("No module named", self.log().read_text(encoding="utf-8"))
+        self.assertEqual(self.committed(), ["discount.py", "tests/test_discount.py"])
+        self.assertEqual(build.git(self.repo, "show", "HEAD:discount.py"), DISCOUNT.strip())
+        self.assertEqual(build.git(self.repo, "status", "--porcelain", "-uall"), "")
+
+    def test_an_error_on_the_empty_result_counts_when_the_test_ran(self):
+        self.new(DISCOUNT, "self.assertEqual(round(discount(200, 10)), 180)")
+        self.assertIn("TypeError", self.result("proven")["proof"]["reason"])
+
+    def test_only_added_or_changed_functions_are_emptied(self):
+        old = "RATE = 2\n\n\ndef full(p):\n    return p * RATE\n\n\ndef half(p):\n    return p\n"
+        self.commit(**{"discount.py": old})
+        self.new(old.replace("return p\n", "return p / 2\n") + "\n\n" + DISCOUNT,
+                 "self.assertEqual(full(4), 8)", "self.assertEqual(half(4), 2)",
+                 imports="from discount import discount, full, half")
+        self.assertIn("with half, discount emptied: AssertionError: None != 2", self.result("proven")["proof"]["reason"])
+        self.assertNotIn("None != 8", self.log("T1-emptied").read_text(encoding="utf-8"))
+
+    def test_an_unchanged_neighbour_alone_proves_nothing(self):
+        old = "def full(p):\n    return p\n"
+        self.commit(**{"discount.py": old})
+        self.new(old + "\n\n" + DISCOUNT, "discount(1, 1)", "self.assertEqual(full(4), 4)",
+                 imports="from discount import discount, full")
+        self.assertIn("with discount emptied", self.result("vacuous", code=1)["reason"])
+
+    def test_methods_async_functions_properties_and_constants(self):
+        source = ("import asyncio\n\n\nclass Cart:\n    def __init__(self, n):\n        self.n = n\n\n"
+                  "    @property\n    def total(self):\n        return self.n\n\n    @total.setter\n"
+                  "    def total(self, n):\n        self.n = n\n\n    async def pay(self):\n        return self.n\n\n\n"
+                  "def limit():\n    return 3\n\n\nLIMIT = limit()\n")
+        checks = ("Cart(2).total, 2", "asyncio.run(Cart(2).pay()), 2", "LIMIT, 3")
+        self.new(source, *(line for check in checks for line in ("with self.subTest():", f"    self.assertEqual({check})")),
+                 imports="from discount import LIMIT, Cart, asyncio")
+        self.assertIn("Cart.__init__, Cart.total, Cart.pay, limit emptied", self.result("proven")["proof"]["reason"])
+        log = self.log("T1-emptied").read_text(encoding="utf-8")
+        self.assertEqual(re.findall("^AssertionError: .*", log, re.M),
+                         [f"AssertionError: None != {n}" for n in (2, 2, 3)])
+    def test_a_module_that_cannot_be_loaded_with_empty_functions_stays_weak(self):
+        self.new("def limits():\n    return {'low': 3}\n\n\nassert limits()\nLOW = limits()['low']\n",
+                 "self.assertEqual(LOW, 3)", imports="from discount import LOW", run="python -m unittest tests/test_discount.py")
+        reason = self.result("weak")["proof"]["reason"]
+        self.assertIn("No module named 'discount'", reason)
+        self.assertIn("limits emptied", reason)
+        self.assertTrue(self.log("T1-emptied").exists())
+
+    def test_what_shows_that_the_test_ran_with_empty_functions(self):
+        weak = {"result": "weak", "reason": "no module", "exit": 1, "seconds": 0.1}
+        cases = (("ERROR: test_a (unittest.loader._FailedTest.test_a)\nImportError: Failed to import test module: test_a\n"
+                  "AssertionError\n\nRan 1 test in 0.0s", "weak"),
+                 ("ERROR: test_a (test_a.A)\nTypeError: no\n\nRan 1 test in 0.0s", "proven"),
+                 ("ERROR: setUpClass (test_a.A)\nTypeError: no\n\nRan 0 tests in 0.0s", "weak"),
+                 ("___ ERROR collecting tests/test_a.py ___\nE   AssertionError\n=== 1 error in 0.1s ===", "weak"),
+                 ("E   assert None == 180\n=== 1 failed, 2 passed in 0.1s ===", "proven"),
+                 ("E   TypeError: no\n1 failed in 0.1s", "proven"), ("E   TypeError: no\n1 error in 0.1s", "weak"),
+                 ("Traceback (most recent call last):\nTypeError: no", "weak"), ("AssertionError: no", "proven"))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "log"
+            for output, expected in cases:
+                with self.subTest(output):
+                    log.write_text(f"$ run\n{output}\n", encoding="utf-8")
+                    self.assertEqual(proof.emptied_verdict(weak, ["a"], log, 1, 0.5)["result"], expected)
+        self.assertEqual(proof.emptied_verdict(weak, ["a"], log, None, 0.5)["result"], "weak")
+    def test_a_test_kept_in_an_ordinary_file_is_not_emptied(self):
+        """Its functions are the test: without their bodies any test would pass."""
+        self.begin(files="discount.py, check_discount.py", run="python check_discount.py")
+        self.write("discount.py", DISCOUNT)
+        check = "from discount import discount\n\n\ndef main():\n    assert discount(200, 10) == 180\n\n\nmain()\n"
+        self.write("check_discount.py", check)
+        self.assertIn("with discount emptied: AssertionError", self.result("proven")["proof"]["reason"])
+
+    def test_files_that_cannot_be_emptied_stay_weak_without_a_log(self):
+        sources = {"broken.py": b"def broken(:\n", "rate.py": b"RATE = 3\n", "binary.py": b"\x00\xff",
+                   "later.py": b'def later():\n    """Soon."""\n', "notes.txt": b"def f(): return 1\n"}
+        self.begin(files=", ".join([*sources, "tests/test_discount.py"]), run=DISCOUNT_RUN)
+        for name, source in sources.items():
+            (self.repo / name).write_bytes(source)
+        self.write("tests/test_discount.py", case("from rate import RATE", "self.assertEqual(RATE, 3)"))
+        self.result("weak")
+        self.assertFalse(self.log("T1-emptied").exists())
+    def test_emptied_source(self):
+        """The old and new source in, the emptied source and the names out."""
+        old = b"def same():\n    return 1\n\ndef edited():\n    return 1\n"
+        new = ("# -*- coding: latin-1 -*-\r\nNAME = '\xe7'\r\nif NAME:\r\n    def edited():\r\n        return 2\r\n"
+               "def same():\r\n    return 1\r\nclass A:\r\n    class B:\r\n        def m(self):\r\n"
+               "            'Kept.'\r\n            def inner():\r\n                return 1\r\n            return inner\r\n"
+               "        def stub(self): ...\r\n        def none(self):\r\n            return None\r\n").encode("latin-1")
+        source, names = proof.empty_functions(old, new)
+        self.assertEqual(names, ["edited", "A.B.m"])
+        text = source.decode("utf-8")
+        self.assertIn("NAME = '\xe7'", text)
+        space = {}
+        exec(compile(source, "x", "exec"), space)
+        self.assertEqual((space["same"](), space["edited"](), space["A"].B().m()), (1, None, None))
+        self.assertEqual(space["A"].B.m.__doc__, "Kept.")
+        self.assertIsNone(proof.empty_functions(new, new))
+        deep = b"def f(): return 1\nx = " + b"+".join([b"1"] * 50000)
+        self.assertIsNone(proof.empty_functions(None, deep))
+        self.assertEqual(proof.empty_functions(b"def broken(:", old)[1], ["same", "edited"])
+
+    def prepare(self, line):
+        build.git(self.repo, "config", "core.autocrlf", "true")
+        self.commit(**{"discount.py": "def full(p):\n    return p\n"})
+        self.new(("# -*- coding: latin-1 -*-\r\nSIGN = '\xe7'\r\n" + DISCOUNT + "\n\ndef full(p):\n    return p\n").encode("latin-1"),
+                 "Path('seen.txt').exists()", line, imports="from pathlib import Path\nfrom discount import discount")
+        (self.repo / "discount.py").chmod(0o755)
+        build.git(self.repo, "add", "discount.py")
+        self.before, self.index = self.snapshot(), build.git(self.repo, "ls-files", "-s")
+
+    def assert_untouched(self):
+        self.assertEqual(self.snapshot(), self.before)
+        self.assertEqual(build.git(self.repo, "ls-files", "-s"), self.index)
+        self.assertFalse((self.run / "removed.json").exists())
+
+    def test_every_file_comes_back_after_the_emptied_run(self):
+        self.prepare("discount(1, 1)")
+        self.result("vacuous", code=1)
+        self.assert_untouched()
+        with mock.patch.object(proof, "run_cmd", side_effect=[(1, 0.1), KeyboardInterrupt]) as ran, \
+                mock.patch.object(proof, "verdict", return_value={"result": "weak", "reason": "x", "exit": 1, "seconds": 0.1}), \
+                self.assertRaises(KeyboardInterrupt):
+            self.gate()
+        self.assertEqual(ran.call_count, 2)
+        self.assert_untouched()
+
+    def test_a_crash_in_the_emptied_run_is_repaired(self):
+        self.prepare("self.assertEqual(discount(200, 10), 180)")
+        self.kill(at=2)
+        self.assertIn("return None", (self.repo / "discount.py").read_text(encoding="utf-8"))
+        self.assertEqual(self.cli("status", self.run)[1]["interrupted"]["files"], ["discount.py"])
+        self.cli("start", self.run, self.run / "plan.md", self.repo)
+        self.assert_untouched()
+        self.assertNotIn("replaced later edits", self.cli("doctor", self.run)[1]["events"][-2]["reason"])
+        self.result("proven")
+        self.assertEqual(self.snapshot(), self.before)
+
+
+class ReviewTest(ProofCase):
+    """What package and status make of the proof entries, on a run with one task of each kind."""
+    WEAK = {"met": True, "evidence": "tests/test_x.py:3 compares the header"}
+
+    def build(self):
+        exists = lambda name: f"python -c \"import os; assert os.path.exists('{name}')\""  # noqa: E731
+        opens = "python -c \"open('b.txt').close()\""
+        code, out = self.start(build.plan(build.block("T1", files="a.txt", run=exists("a.txt"), proof=None),
+                                          build.block("T2", files="b.txt", run=opens, proof=None),
+                                          build.block("T3", files="c.txt", proof="exempt: docs only")))
+        self.assertEqual(code, 0, out)
+        for tid, name in (("T1", "a.txt"), ("T2", "b.txt"), ("T3", "c.txt")):
+            self.write(name, "x\n")
+            code, out = self.cli("gate", self.run, "--tasks", tid)
+            self.assertEqual(code, 0, out)
+        self.reason = self.ledger()[1]["proof"]["reason"]
+        self.assertIn("FileNotFoundError", self.reason)
+        self.report = {"proven": ["T1"], "weak": {"T2": self.reason}, "exempt": {"T3": "docs only"}, "unrecorded": []}
+
+    def status(self, expected, **fields):
+        (self.run / "review.json").write_text(json.dumps({"head": self.head, "findings": [], **fields}), encoding="utf-8")
+        code, out = self.cli("status", self.run)
+        self.assertEqual((out["result"], code), (expected, int(expected != "PASS")), out)
+        self.assertTrue(out["line"].endswith(f" tests proven, {expected}"), out["line"])
+        return out
+
+    def test_a_weak_task_waits_for_the_reviewer(self):
+        self.build()
+        package = self.cli("package", self.run)[1]
+        self.assertEqual(package["proof"], self.report)
+        self.head = package["head"]
+        for weak in ({}, {"proof": {"T1": self.WEAK}}, {"proof": {"T2": {"met": True}}},
+                     {"proof": {"T2": {"met": True, "evidence": " "}}}, {"proof": {"T2": "fine"}}):
+            with self.subTest(weak):
+                out = self.status("INCOMPLETE", **weak)
+                self.assertEqual(len(out["reasons"]), 1, out["reasons"])
+                self.assertIn("T2", out["reasons"][0])
+                self.assertEqual(out["proof"], self.report)
+                self.assertTrue(out["line"].endswith(", 1/2 tests proven, INCOMPLETE"), out["line"])
+        self.assertEqual(self.status("PASS", proof={"T2": self.WEAK})["proof"], self.report)
+        self.assertIn("T2", self.status("FAIL", proof={"T2": {**self.WEAK, "met": False}})["reasons"][0])
+        self.assertEqual(self.status("INCOMPLETE", proof=["T2"])["review"], "invalid")
+        self.head = "old"
+        self.status("INCOMPLETE", proof={"T2": self.WEAK})
+
+    def test_a_rejected_exemption_an_older_entry_and_an_unbuilt_task(self):
+        self.build()
+        self.head = self.cli("package", self.run)[1]["head"]
+        out = self.status("FAIL", proof={"T2": self.WEAK, "T3": {"met": False, "evidence": "c.txt is read by the app"}})
+        self.assertEqual((out["proof"]["exempt"], list(out["proof"]["weak"])), ({}, ["T2", "T3"]))
+        self.assertIn("docs only", out["proof"]["weak"]["T3"])
+        self.assertIn(", 1/3 tests proven, ", out["line"])
+        path = self.run / "ledger.jsonl"
+        entries = self.ledger()[:2]
+        del entries[0]["proof"]
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+        out = self.status("INCOMPLETE", proof={"T2": self.WEAK})
+        self.assertEqual(out["proof"], {"proven": [], "weak": {"T2": self.reason}, "exempt": {}, "unrecorded": ["T1"]})
+        self.assertIn(", 0/2 tests proven, ", out["line"])  # T3 is not built yet, but its plan leaves it out
+
+    def risky(self, proof=None):
+        run = "python -c \"import os; assert os.path.exists('src/t1.py')\""
+        text = build.plan(build.block("T1", run=run, proof=proof)).replace("Do:", "Risk: high\nDo:")
+        self.assertEqual(self.start(text)[0], 0)
+        self.write("src/t1.py", "a=1")
+        self.assertEqual(self.gate()[0], 0)
+        review = dict(task="T1", commit=self.ledger()[-1]["commit"], reviewer="other", independent=True, met=True,
+                      evidence="read the assertion", red="the file is missing")
+        (self.run / "logs/T1-review.json").write_text(json.dumps(review), encoding="utf-8")
+        return lambda: self.cli("status", self.run)[1]["pending_reviews"]
+
+    def test_the_removal_log_is_the_failing_evidence_of_a_risky_task(self):
+        pending = self.risky()
+        self.assertFalse(self.log("T1-red").exists())
+        self.assertEqual(pending(), [])
+        self.log().unlink()
+        self.assertEqual(pending(), ["T1"])
+        self.log("T1-red").write_text("the failure seen by hand", encoding="utf-8")
+        self.assertEqual(pending(), [])
+        self.log("T1").write_text("", encoding="utf-8")
+        self.assertEqual(pending(), ["T1"])
+
+    def test_an_exempt_risky_task_needs_its_passing_log_and_the_review(self):
+        pending = self.risky(proof="exempt: refactor")
+        self.assertFalse(self.log().exists())
+        self.assertEqual(pending(), [])
+        self.log("T1").unlink()
+        self.assertEqual(pending(), ["T1"])
 
 
 PROBE = """import os, time

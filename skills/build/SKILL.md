@@ -46,9 +46,9 @@ The call returns at once with a run id; note it. The result arrives later as a t
 
 1. **Start.** Check plan and spec fingerprints, clean tree and branch. On main/master create `vafer-build/<run name>`.
 2. **Build.** One task at a time. Write the failing test first, then change only declared files.
-3. **Gate.** Test and commit one task. Other edits block the test. For `Risk: high`, require vafer:review before the next writer.
+3. **Gate.** Test one task, rerun its test without the change and commit. A test that still passes is refused. New Python functions are emptied when the first rerun shows too little. Other edits block the test. For `Risk: high`, require vafer:review before the next writer.
 4. **Fix.** Give each failed task one `vafer:debug` attempt. Park second failures and skip dependent or overlapping tasks.
-5. **Review.** The reviewer calls `package`, checks the diff against the spec, writes `review.json` for the returned HEAD with criterion evidence and runs `status`. Skipping review is for smoke tests only.
+5. **Review.** The reviewer calls `package`, checks the diff against the spec, writes `review.json` for the returned HEAD with criterion evidence, reads the test of each weak task into `proof`, judges exemptions and runs `status`. Skipping review is for smoke tests only.
 
 ## Deliver
 

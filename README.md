@@ -123,7 +123,7 @@ For the CSV export above, you can follow one requirement through the whole run.
 |---|---|
 | Design | `spec.md` records `- AC1: An empty report has only the header.` |
 | Plan | A task lists `Covers: AC1` and the command that tests the exact output. Lint catches missing coverage or dependencies. |
-| Build | The task test runs before the commit. If it fails, Debug gets one fix attempt. A second failure parks the task and blocks its dependents. |
+| Build | The task test runs before the commit, then once more without the change, where it has to fail. If the gate refuses the task, Debug gets one fix attempt. A second failure parks the task and blocks its dependents. |
 | Verify | The reviewer cites the test for AC1. The script checks the review, task commits and full suite against the current commit. |
 
 Ask for design alone to stop at `spec.md`. Ask for diagnosis alone to inspect a failure without changing code. Debug can also fix a small bug and verify the correction. Dependent changes go through planning.
@@ -134,21 +134,33 @@ Build keeps its spec, plan, ledger, logs, debug notes, review and `verify.json` 
 
 | Result | Meaning for Build |
 |---|---|
-| **PASS** | All tasks passed and their commits are in the current history. Inputs match. The full suite passed on this commit with a clean tree before, after and now. The review covers every criterion and has no open high-severity findings. |
-| **FAIL** | A task, test or criterion failed, or a high-severity finding remains. |
+| **PASS** | All tasks passed and their commits are in the current history. Inputs match. The full suite passed on this commit with a clean tree before, after and now. The review covers every criterion and every weak test, and has no open high-severity findings. |
+| **FAIL** | A task, test or criterion failed, the reviewer rejected a proof, or a high-severity finding remains. |
 | **INCOMPLETE** | Evidence is missing, stale or insufficient for delivery. |
+
+After a task's test passes, the gate puts the task's non-test files back to their old version for a few seconds and runs the test again. The result is recorded as `proof`.
+
+| Proof | What happened without the change |
+|---|---|
+| proven | The test failed on an assertion. The commit stands. |
+| vacuous | The test still passed, so it proves nothing. The task fails and nothing is committed. |
+| weak | The test broke before an assertion, for example because a new module was missing. For Python the gate then keeps the files, empties the functions the task added or changed and decides on that run. Otherwise a reviewer has to read the test. |
+| exempt | The plan gave a reason with `Proof: exempt: <reason>`, or only tests changed. The reviewer judges the reason. |
+
+The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is interrupted, the next `start`, `gate` or `package` puts the files back first.
 
 To check changes outside Build, ask VAFER to verify them. It runs the relevant tests first. Ask for a project-wide check to run the full suite. Each scope gets its own report and log.
 
 <details>
 <summary><b>Review format and standalone verification command</b></summary>
 
-The reviewer writes `review.json` after `package`. Copy the full commit ID from its `head` field. A criterion needs a positive verdict and supporting evidence. Record a violation with `"met": false`. Leave unverified IDs out and explain them in `declined`. Use an empty criteria object for legacy plans.
+The reviewer writes `review.json` after `package`. Copy the full commit ID from its `head` field. A criterion needs a positive verdict and supporting evidence. Record a violation with `"met": false`. Leave unverified IDs out and explain them in `declined`. Use an empty criteria object for legacy plans. Under `proof`, record every task that `package` lists as weak, after reading its test. Delivery waits for these entries. `"met": false` there fails the run, also for an exempt task whose reason does not hold.
 
 ```json
 {
   "head": "<full commit ID>",
   "criteria": {"AC1": {"met": true, "evidence": "tests/test_export.py:12 checks the empty header"}},
+  "proof": {"T2": {"met": true, "evidence": "tests/test_save.py:14 compares the saved file"}},
   "findings": [],
   "declined": []
 }
@@ -168,7 +180,7 @@ A standalone result covers the selected command only. Omitting the command recor
 
 Use `.vafer/build/<run>` for Build. Standalone verification uses `.vafer/build/<run>/targeted` or `.vafer/build/<run>/full`. Old custom output locations remain untouched. Read their records before preparing a new plan. A stopped task cannot be tried a third time. If another task left unrelated edits, preserve them and reconcile the changes before continuing. Cargo runs with no executed tests are incomplete even on exit zero.
 
-Set `Risk: high` for sensitive tasks independently of effort. Save a failing regression log, run the gate, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
+Set `Risk: high` for sensitive tasks independently of effort. Run the gate, which logs how the test fails without the change, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
 
 `doctor` and `finish` inspect the current run without deleting files. They report Git state and recorded VAFER actions. Historical activity outside VAFER may be unknown. For an external research report, `build --share` writes a separate copy with local source paths withheld. Check the text for private data before sharing.
 
@@ -318,9 +330,9 @@ The times and the vafer:eval agent counts are estimates for the current versions
 |---|---|
 | `lint <plan>` | Checks plan format, spec coverage and complete signatures, orders the tasks into waves and estimates agents and minutes. |
 | `start <run> <plan> <repo>` | Refuses a dirty tree, creates the run branch and skips tasks the ledger shows as passed. |
-| `gate <run> --tasks T1` | Check a single task. Unrelated changes stop the gate. Use `--blocked T1` to record a blocked attempt. A successful replay returns the original commit. |
+| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. Use `--blocked T1` to record a blocked attempt. A successful replay returns the original commit. |
 | `doctor <run>` or `finish <run>` | Inspect branch, worktrees, ignored directories, active changes and recorded events. All files stay in place. |
-| `package <run>` | Writes the branch diff and runs the suite. Each new package requires a fresh review of its HEAD. |
+| `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt. Each new package requires a fresh review of its HEAD. |
 | `status <run>` | Recomputes the delivery verdict and writes `verify.json`. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`

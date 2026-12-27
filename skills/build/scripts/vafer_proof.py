@@ -1,17 +1,21 @@
 """Show that a task's test notices its change: run it once more with the task's work files put back to HEAD.
 
-check() returns the ledger's proof entry. While files are swapped, <run>/removed.json names their stored versions;
+When that run breaks before an assertion, as it does for a new module, a second one keeps the Python files and empties
+the functions the task added or changed. check() returns the ledger's proof entry, proof_report() sums them up.
+While files are swapped, <run>/removed.json names their stored versions;
 rerun() puts them back at the end and restore() after a crash, both through put_back(). The index is never written.
 """
 from __future__ import annotations
 
 from hashlib import sha256
 from pathlib import Path
+import ast
 import json
 import os
 import re
 import stat
 import time
+import warnings
 
 from vafer_delivery import MARKER, changed, git_run, project_file, record
 from vafer_plan import exempt_reason, read_text
@@ -28,6 +32,8 @@ ASSERTION = re.compile(r"""^FAIL:\ .* | ^\s*---\ FAIL:\ .* | ^E\s+assert\b.*
     | ^.*\bAssert\.\w+\(\)\ Failure\b.*""", re.M | re.X)
 MISSING = re.compile(r"^.*(?:No module named|cannot import name|Cannot find module|unresolved import).*$", re.M)
 ERROR = re.compile(r"^[^\S\n]*(?:E\s+)?[\w.]*(?:Error|Exception|error(?:\[\w+\])?)(?::.*)?$", re.M)
+UNLOADED = re.compile(r"^ImportError: Failed to import test module|\bERROR collecting\b|\berrors? during collection\b", re.M)
+RAN = re.compile(r"^Ran [1-9]\d* tests? in\b|^(?:=+ )?(?:.*, )?[1-9]\d* failed\b.* in [\d.]+s", re.M)
 VACUOUS = "the test passes without the change, so it proves nothing: assert the new behaviour"
 
 
@@ -218,21 +224,130 @@ def verdict(log, code, seconds) -> dict:
                + (one_line(errors[-1]) if errors else f"exit {code}"))
 
 
+def functions(node, prefix=""):
+    """(qualified name, node) of every function and method. What is inside a function belongs to it."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield prefix + child.name, child
+        elif isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)):
+            yield from functions(child, f"{prefix}{child.name}." if isinstance(child, ast.ClassDef) else prefix)
+
+
+def does_nothing(statement):
+    value = getattr(statement, "value", None)
+    return (isinstance(statement, ast.Pass) or isinstance(statement, ast.Expr) and isinstance(value, ast.Constant)
+            or isinstance(statement, ast.Return) and (value is None or isinstance(value, ast.Constant) and value.value is None))
+
+
+def empty_functions(old, new):
+    """The new source with each added or changed function returning None at once, and their names. None when none would
+    change or the source cannot be read. A docstring stays; functions named test_* hold a test, not the work."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(new)
+            try:
+                before = {(name, ast.dump(node)) for name, node in functions(ast.parse(old or b""))}
+            except (SyntaxError, ValueError):
+                before = set()
+        names = []
+        for name, node in functions(tree):
+            if (node.name.startswith("test_") or all(map(does_nothing, node.body)) or (name, ast.dump(node)) in before):
+                continue
+            node.body = node.body[:ast.get_docstring(node) is not None] + [ast.Return(ast.Constant(None))]
+            names.append(name)
+        return (ast.unparse(tree).encode("utf-8"), list(dict.fromkeys(names))) if names else None
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+
+
+def started_by(run, name):
+    """The Run line starts this file itself, so the file may be the test."""
+    words = re.split(r"[\s\"'=:;&|]+", run.replace("\\", "/"))
+    module = re.escape(name.removesuffix(".py").replace("/", "."))
+    return (name in {word.removeprefix("./") for word in words}
+            or re.search(rf"\s-m\s+(?:(?:unittest|pytest)\s+)?(?:-\S+\s+)*{module}(?![\w.])", run) is not None)
+
+
+def emptied_versions(repo, run_line, work):
+    """What the emptied run puts in place, and the names of the emptied functions."""
+    root, versions, names = Path(repo).resolve(), {}, []
+    now = {name: on_disk(project_file(root, name)) for name in work
+           if name.endswith(".py") and not started_by(run_line, name)}
+    try:
+        old = head_versions(repo, [name for name in now if now[name]]) if any(now.values()) else {}
+    except LookupError:
+        return {}, []
+    for name, before in old.items():
+        if found := empty_functions(before and before[0], now[name][0]):
+            versions[name] = found[0], now[name][1]
+            names += found[1]
+    return versions, names
+
+
+def emptied_verdict(weak, names, log, code, seconds) -> dict:
+    """Read the run with the functions emptied. An error counts too, provided that the test ran."""
+    who = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    say = lambda result, reason: {"result": result, "reason": reason, "exit": code, "seconds": seconds}  # noqa: E731
+    outcome = "TIMEOUT" if code is None else test_result(log, code)
+    if outcome == "PASS":
+        return say("vacuous", f"the test passes with {who} emptied, so it proves nothing: assert what they return or change")
+    if outcome == "FAIL":
+        command, _, output = ANSI.sub("", read_text(log).replace("\r\n", "\n")).partition("\n")
+        ran = RAN.search(output)
+        # an assertion can also fail while the module loads: then unittest reports no test, or a load failure
+        loaded = re.search(r"^FAIL: ", output, re.M) or not UNLOADED.search(output) and (ran or "unittest" not in command)
+        if loaded and (found := ASSERTION.findall(output) or ran and (ERROR.findall(output) or ["an error"])):
+            return say("proven", one_line(f"with {who} emptied: " + one_line(min(found, key=lambda x: x.startswith("FAIL: ")))))
+    return {**weak, "reason": f"{weak['reason']}; with {who} emptied the test did not run to its end"}
+
+
 def check(repo, run, task, seconds, timeout) -> dict:
     """The proof entry for a task whose test just passed in the given number of seconds."""
-    log = run / "logs" / f"{task['id']}-removed.log"
-    log.unlink(missing_ok=True)  # an earlier attempt's log says nothing about this one
+    log, second = (run / "logs" / f"{task['id']}-{kind}.log" for kind in ("removed", "emptied"))
+    for path in (log, second):  # an earlier attempt's log says nothing about this one
+        path.unlink(missing_ok=True)
     if reason := exempt_reason(task.get("proof")):
         return {"result": "exempt", "reason": reason}
     dirty = set(changed(repo))
     work = [name for name in dict.fromkeys(task["files"]) if name in dirty and not is_test(name)]
     if not work:
         return {"result": "exempt", "reason": "only tests changed"}
+
+    def attempt(versions, path, how):
+        code, spent = rerun(repo, run, task, versions, path, min(timeout, max(60, 3 * seconds + 30)))
+        if stray := sorted(set(changed(repo)) - set(task["files"])):
+            raise ValueError(f"the test left files behind when it ran {how}: " + ", ".join(stray[:10]))
+        return path, code, spent
     try:
         versions = head_versions(repo, work)
     except LookupError as exc:
-        return {"result": "weak", "reason": exc.args[0], "exit": None, "seconds": 0}
-    code, spent = rerun(repo, run, task, versions, log, min(timeout, max(60, 3 * seconds + 30)))
-    if stray := sorted(set(changed(repo)) - set(task["files"])):
-        raise ValueError("the test left files behind when it ran without the change: " + ", ".join(stray[:10]))
-    return verdict(log, code, spent)
+        found = {"result": "weak", "reason": exc.args[0], "exit": None, "seconds": 0}
+        log.write_text(f"Not run without the change: {exc.args[0]}\n", encoding="utf-8")  # the reviewer reads this log
+    else:
+        found = verdict(*attempt(versions, log, "without the change"))
+    if found["result"] == "weak":
+        versions, names = emptied_versions(repo, task["run"], work)
+        if versions:
+            found = emptied_verdict(found, names, *attempt(versions, second, "with its functions emptied"))
+    return found
+
+
+def proof_report(state, history, review) -> dict:
+    """The tasks in history per proof result, with the reasons. history holds the ledger entries of the finished tasks,
+    review a review of the current commit or {}. An exemption the reviewer rejects counts as weak."""
+    report = {"proven": [], "weak": {}, "exempt": {}, "unrecorded": []}
+    judged = review.get("proof") if isinstance(review.get("proof"), dict) else {}
+    for tid in (task["id"] for task in state["tasks"] if history.get(task["id"])):
+        proof = history[tid][-1].get("proof")
+        result, reason = (proof.get("result"), str(proof.get("reason", ""))) if isinstance(proof, dict) else (None, "")
+        item = judged.get(tid)
+        if result == "exempt" and isinstance(item, dict) and item.get("met") is False:
+            result, reason = "weak", f"the reviewer rejects the exemption: {reason}"
+        if result == "proven":
+            report["proven"].append(tid)
+        elif result in ("weak", "exempt"):
+            report[result][tid] = reason
+        else:  # an entry from 0.9
+            report["unrecorded"].append(tid)
+    return report

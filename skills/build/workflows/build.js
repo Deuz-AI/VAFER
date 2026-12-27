@@ -5,7 +5,7 @@ export const meta = {
   phases: [
     { title: 'Prepare the workspace', detail: 'lint the plan, create the branch, resume from the ledger' },
     { title: 'Implement the plan', detail: 'one writer at a time in the current checkout' },
-    { title: 'Test each change', detail: 'the script runs each Run line and commits on exit 0' },
+    { title: 'Test each change', detail: 'the script runs each Run line with and without the change, then commits' },
     { title: 'Repair failed checks', detail: 'one fixer per failed task, then one re-gate' },
     { title: 'Review risky changes', detail: 'check the task commit against its requirements' },
     { title: 'Review the branch', detail: 'package the branch, run the suite, one reviewer reads the diff' },
@@ -85,7 +85,8 @@ ${t.do}
 How to work
 - Edit only the files listed above.
 - Write or update the test first, see it fail for the expected reason, then write the code. Run the test command until it exits 0.
-- For high-risk work (${t.risk === 'high' ? 'this task' : 'other tasks'}), save the failing command and short failure to ${run}/logs/${t.id}-red.log before implementation. Never record secrets. Do not create worktrees or sibling directories.
+- After you finish, the gate reruns the test command with your non-test files put back to their old version, and a new Python function may be emptied. It refuses a test that still passes, unless the plan exempts the task. So the test has to assert the new behaviour itself.
+- Do not write secrets to files or logs. Do not create worktrees or sibling directories.
 - Do not commit, stage, stash, reset, check out or clean anything in git. A script runs your test command after you finish and commits your files only when it exits 0.
 - When the brief leaves a choice open, choose, and report it as a ruling. If a needed change lies outside your files, do not make it: reply blocked and name the file.
 Reply through the structured output.`
@@ -93,16 +94,18 @@ Reply through the structured output.`
 const fixBrief = (t, r, stray) => `${brief(t)}
 
 This task already failed its gate: ${r.reason || 'it did not finish'}.${r.log ? ` The gate log is ${slash(r.log)}; read its end first.` : ''}${stray.length ? `\nChanged files no task declared: ${stray.join(', ')}. If your task needs one of them, reply blocked and name it.` : ''}
-Use vafer:debug here without launching a workflow. Reproduce the failure, trace the first divergence, test a root cause hypothesis and write a failing regression test before applying the smallest fix. One attempt in your files only. If unreproduced or blocked, report blocked.
+Use vafer:debug here without launching a workflow. Reproduce the failure, trace the first divergence, test a root cause hypothesis and write a failing regression test before applying the smallest fix. If the reason says that the test proves nothing, the code may be right: make the test assert what the change does. One attempt in your files only. If unreproduced or blocked, report blocked.
 Write a short account of the cause or uncertainty, evidence, changes and test result to ${run}/logs/${t.id}-debug.md. This is the only extra file allowed.`
 
 const reviewBrief = () => `You review a finished build branch. You do not fix anything.
 Plan: ${plan}${S && S.spec ? `\nSpec: ${S.spec}` : ''}
 1. Run ${cmd(`package "${run}"`)}
-   It writes ${run}/diff.patch and ${run}/stat.txt for the branch and runs the plan's Suite command, then prints one JSON object. If it refuses (ok false), reply with its error and stop.
+   It writes ${run}/diff.patch and ${run}/stat.txt for the branch and runs the plan's Suite command, then prints one JSON object. Its proof field lists what happened to each task's test without the change. If it refuses (ok false), reply with its error and stop.
 2. Read the plan, its spec if present, stat.txt and diff.patch. Check each task's Do for missed requirements, bugs, tests that cannot fail and unexpected changes.
 3. For each spec criterion (${(S.criteria || []).join(', ') || 'none'}), check the actual implementation and test assertion. Record each in criteria, e.g. {"AC1":{"met":true,"evidence":"tests/test_export.py:12 test_empty checks header"}}. Use met false with evidence for a violation. Omit unproven IDs and explain them in declined. Use {} for old plans.
-   Write ${run}/review.json with your file tool (UTF-8): {"head":"<full head from package>", "criteria":{}, "findings": [{"file": "<path relative to the repo>", "line": <line number on the new side of the diff>, "severity": "low|medium|high", "claim": "<one sentence>", "evidence": "<the code or test output that shows it>"}], "declined": ["<what you chose not to judge, and why>"]}
+   For each task under proof.weak, the script could not show that its test notices the change. Read that test and record the task under proof, e.g. {"T2":{"met":true,"evidence":"tests/test_export.py:14 compares the new header"}}. Use met false with evidence if the test would pass without the change.
+   For each task under proof.exempt, judge the reason given. If a test could have noticed the change, record met false with evidence for it.
+   Write ${run}/review.json with your file tool (UTF-8): {"head":"<full head from package>", "criteria":{}, "proof":{}, "findings": [{"file": "<path relative to the repo>", "line": <line number on the new side of the diff>, "severity": "low|medium|high", "claim": "<one sentence>", "evidence": "<the code or test output that shows it>"}], "declined": ["<what you chose not to judge, and why>"]}
    Report only what the diff shows, on lines the diff changes; a script drops findings outside the diff. An empty findings list is the right answer when nothing is wrong.
 4. Run ${STATUS}
    Copy its result into verdict even on exit 1. Use INCOMPLETE if verification is missing or refused.
@@ -150,8 +153,8 @@ log(short(S.goal) + ' · ' + (order.length - dropped.length) + say(' görev · '
 
 const reviewTask = async id => {
   phase('Review risky changes')
-  const prompt = `Independently review ${id} in ${plan}. Read its passing commit in ${run}/ledger.jsonl, the commit diff, spec, failing evidence in ${run}/logs/${id}-red.log and passing test log.
-Check scope, assertions and quality. Never edit project files. Write only ${run}/logs/${id}-review.json with {"task":"${id}","commit":"<full task SHA>","reviewer":"task-reviewer","independent":true,"met":true,"red":"<observed failure>","evidence":"<file and assertion>"}. If evidence is missing or a requirement fails, set met false.
+  const prompt = `Independently review ${id} in ${plan}. Read its passing commit in ${run}/ledger.jsonl, the commit diff, spec and passing test log. The failing evidence is ${run}/logs/${id}-removed.log, where the gate ran the test without the change, and ${id}-emptied.log if it exists. For a task the ledger marks exempt there is none: judge the reason given.
+Check scope, assertions and quality. Never edit project files. Write only ${run}/logs/${id}-review.json with {"task":"${id}","commit":"<full task SHA>","reviewer":"task-reviewer","independent":true,"met":true,"red":"<observed failure, or the exemption reason>","evidence":"<file and assertion>"}. If evidence is missing or a requirement fails, set met false.
 Run ${STATUS}
 Return met true only after confirming the task is absent from pending_reviews, even on exit 1. Return false on a missing or invalid status.`
   const result = await ask(prompt, {label: id + ' · ' + say('Değişikliği incele', 'Review change'), phase: 'Review risky changes', schema: obj(['met'], {met: {type:'boolean'}}), effort: 'high'})

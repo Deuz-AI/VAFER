@@ -30,14 +30,18 @@ function integrationStep(kind, who, prompt) {
   if (kind === 'check') {
     const ledger = fs.readFileSync(path.join(run, 'ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
     const entry = ledger.reverse().find(e => e.task === who)
+    const removed = path.join(run, 'logs', who + '-removed.log') // written by the gate, not by an agent
+    if (!prompt.includes(removed.replace(/\\/g, '/'))) throw new Error('missing evidence path')
+    const red = fs.readFileSync(removed, 'utf8').trim().split('\n').pop()
     const review = {task:who, commit:entry.commit, independent:true, reviewer:'fixture', met:true,
-      red: 'fixture failing example', evidence: 'checked fixture assertions'}
+      red, evidence: 'checked fixture assertions'}
     fs.writeFileSync(path.join(run, 'logs', who + '-review.json'), JSON.stringify(review))
     return {met: !invoke('status').pending_reviews.includes(who)}
   }
   if (kind === 'review') {
     const pkg = invoke('package')
-    const record = { head: pkg.head, criteria: scenario.evidence, findings: [], declined: [] }
+    const proof = Object.fromEntries(Object.keys(pkg.proof.weak).map((t) => [t, { met: true, evidence: 'read the test of ' + t }]))
+    const record = { head: pkg.head, criteria: scenario.evidence, proof, findings: [], declined: [] }
     fs.writeFileSync(path.join(run, 'review.json'), JSON.stringify(record))
     const report = invoke('status')
     return { package_error: '', suite_exit: pkg.suite.exit, verdict: report.result, findings: 0, declined: 0 }
@@ -48,13 +52,6 @@ function integrationStep(kind, who, prompt) {
     if (path.relative(repo, file).startsWith('..') || !prompt.includes(name)) throw new Error(name)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, data)
-    if (name.startsWith('tests/') && prompt.includes(who + '-red.log')) {
-      const args = ['-m', 'unittest', 'discover', '-s', 'tests', '-p', path.basename(name)]
-      const red = spawnSync(scenario.python, args, {cwd:repo, encoding:'utf8'})
-      if (red.status !== 1 || !red.stderr.includes('FAILED')) throw new Error('missing failing test')
-      fs.mkdirSync(path.join(run, 'logs'), {recursive:true})
-      fs.writeFileSync(path.join(run, 'logs', who + '-red.log'), args.join(' ') + '\n' + red.stderr)
-    }
   }
   return { status: 'done', files: Object.keys(edits), rulings: [] }
 }

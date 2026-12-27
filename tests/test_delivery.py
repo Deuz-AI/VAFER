@@ -45,7 +45,8 @@ class DeliverySafety(build.RepoCase):
         self.assertEqual(build.git(self.repo, "rev-list", "--count", "HEAD"), "1")
 
     def test_critical_task_requires_independent_review_bound_to_commit(self):
-        text = build.plan(build.block("T1", effort="low")).replace("Do:", "Risk: high\nDo:")
+        run = "python -c \"import os; assert os.path.exists('src/t1.py')\""
+        text = build.plan(build.block("T1", run=run, proof=None, effort="low")).replace("Do:", "Risk: high\nDo:")
         self.assertEqual(self.start(text)[0], 0)
         self.write("src/t1.py", "a=1")
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T1")[0], 0)
@@ -59,8 +60,10 @@ class DeliverySafety(build.RepoCase):
                       evidence="Reviewed assertions and scope", red="expected failure observed")
         review_file = self.run / "logs/T1-review.json"
         review_file.write_text(json.dumps(review))
+        red = self.run / "logs/T1-removed.log"
+        self.assertIn("AssertionError", red.read_text(encoding="utf-8"))
+        red.unlink()
         self.assertEqual(status()["result"], "INCOMPLETE")
-        red = self.run / "logs/T1-red.log"
         red.write_text("  \n")
         self.assertEqual(status()["result"], "INCOMPLETE")
         red.write_text("expected failure observed")

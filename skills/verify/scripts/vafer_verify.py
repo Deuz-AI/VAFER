@@ -85,7 +85,7 @@ def review_state(review, head, dropped):
     findings, declined = review.get("findings"), review.get("declined", [])
     if not isinstance(findings, list) or not isinstance(declined, list) or dropped:
         return "invalid"
-    if not isinstance(review.get("criteria", {}), dict):
+    if not isinstance(review.get("criteria", {}), dict) or not isinstance(review.get("proof", {}), dict):
         return "invalid"
     if not all(isinstance(d, str) for d in declined):
         return "invalid"
@@ -99,7 +99,14 @@ def review_state(review, head, dropped):
     return "current"
 
 
-def assess_build(state, head, groups, inputs_current, suite, review, dropped, dirty):
+def judged(items, ids):
+    """The ids a reviewer confirmed with evidence, and those found wanting."""
+    items = {i: items[i] for i in ids if isinstance(items.get(i), dict)}
+    met = [i for i, x in items.items() if x.get("met") is True and isinstance(x.get("evidence"), str) and x["evidence"].strip()]
+    return met, [i for i, x in items.items() if x.get("met") is False]
+
+
+def assess_build(state, head, groups, inputs_current, suite, review, dropped, dirty, proof):
     """Only fresh, complete evidence can authorize delivery. Never run project commands here."""
     failures, missing = [], []
     if not inputs_current:
@@ -138,19 +145,16 @@ def assess_build(state, head, groups, inputs_current, suite, review, dropped, di
 
     ids = state.get("criteria", [])
     mapped = {ac for task in state["tasks"] if task["id"] in groups["done"] for ac in task.get("covers", [])}
-    evidence = review.get("criteria", {})
-    met = []
-    for ac in ids:
-        item = evidence.get(ac) if isinstance(evidence, dict) else None
-        if reviewed != "current" or not isinstance(item, dict):
-            continue
-        if item.get("met") is False:
-            failures.append(f"{ac} not met")
-        proof = item.get("evidence")
-        if ac in mapped and item.get("met") is True and isinstance(proof, str) and proof.strip():
-            met.append(ac)
+    verdicts = review if reviewed == "current" else {}
+    met, unmet = judged(verdicts.get("criteria", {}), ids)
+    met = [ac for ac in met if ac in mapped]
+    failures += [f"{ac} not met" for ac in unmet]
     if len(met) != len(ids):
         missing.append("unverified criteria: " + ", ".join(ac for ac in ids if ac not in met))
+    accepted, refused = judged(verdicts.get("proof", {}), [task["id"] for task in state["tasks"]])
+    failures += [f"the reviewer rejects the proof of {tid}" for tid in refused]
+    if unread := [f"{tid} ({reason})" for tid, reason in proof["weak"].items() if tid not in accepted + refused]:
+        missing.append("a reviewer has to read the test of " + ", ".join(unread))
     return {"result": "FAIL" if failures else "INCOMPLETE" if missing else "PASS",
             "scope": "build", "reasons": failures + missing, "suite": suite_state, "review": reviewed,
             "dirty": dirty, "criteria": {"met": met, "total": len(ids)}}

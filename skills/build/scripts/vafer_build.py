@@ -12,16 +12,20 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
   gate <run> --tasks T1 [--blocked T1] [--timeout 600] -> {ok, results, passed, failed, stray}.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
       files as "<id>: <title>". Before the commit it runs the test again with the work files put back to HEAD
-      (logs/<id>-removed.log): a pass there is a fail here. proof: {result: proven|weak|exempt|vacuous, reason, exit,
-      seconds}. results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?}], tail
+      (logs/<id>-removed.log): a pass there is a fail here. If that run breaks before an assertion, one more keeps the
+      Python files but empties the functions the task added or changed (logs/<id>-emptied.log).
+      proof: {result: proven|weak|exempt|vacuous, reason, exit, seconds}.
+      results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?}], tail
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
-      uncommitted}}. Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
+      uncommitted}, proof}. proof: {proven: [ids], weak: {id: reason}, exempt: {id: reason}, unrecorded: [ids]}.
+      Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
       range or a HEAD that does not descend from base. A failed suite still exits 0; status reports it.
   doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory. Like status they report files an
       interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
-      declined, result, reasons, criteria}; exit 1 on FAIL or INCOMPLETE. Writes verify.json. A task is done
+      declined, result, reasons, criteria, proof}; a weak task needs an entry under proof in review.json.
+      Exit 1 on FAIL or INCOMPLETE. Writes verify.json. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
 
 Stdlib only. It never pushes, never skips commit hooks, never commits an undeclared file and works only on
@@ -35,8 +39,8 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_delivery import changed, git_run, inspect_run, interrupted, payload, pending_reviews, record
-from vafer_plan import WIDTH, estimate, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
-from vafer_proof import check, restore
+from vafer_plan import WIDTH, estimate, exempt_reason, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
+from vafer_proof import check, proof_report, restore
 from vafer_workspace import check_fresh_build, output_dir, pending_inputs, prepare_output
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 
@@ -185,6 +189,10 @@ def task_groups(run, state):
             groups["parked" if fails >= 2 else "failed" if fails else "skipped"].append(t["id"])
     return groups
 
+def proofs(run, state, done, review=None):
+    history = ledger(run)
+    return proof_report(state, {tid: history[tid] for tid in done}, review or {})
+
 def cmd_gate(run: Path, ids: list, timeout: int, blocked=()):
     state = load(run)
     repo, tasks = state["repo"], {t["id"]: t for t in state["tasks"]}
@@ -309,7 +317,8 @@ def cmd_package(run: Path, timeout: int):
     (run / "suite.json").write_text(json.dumps(suite, ensure_ascii=False), encoding="utf-8")
     return 0, {"ok": True, "head": head, "diff": str(run / "diff.patch"), "stat": str(run / "stat.txt"),
                "commits": int(git(repo, "rev-list", "--count", rng)),
-               "files": len(git(repo, "diff", "--name-only", rng).splitlines()), "suite": suite}
+               "files": len(git(repo, "diff", "--name-only", rng).splitlines()), "suite": suite,
+               "proof": proofs(run, state, task_groups(run, state)["done"])}
 
 def hunks(repo, base: str) -> dict:
     """New-side line ranges per file of base..HEAD, as the reviewer saw them in diff.patch."""
@@ -355,7 +364,8 @@ def cmd_status(run: Path):
     suite = read_record(run / "suite.json")
     review = read_record(run / "review.json")
     findings, dropped, declined = review_findings(review, repo, hunks(repo, state["base"]))
-    verdict = assess_build(state, head, groups, current_inputs(state), suite, review, dropped, changed(repo))
+    proof = proofs(run, state, groups["done"], review if review.get("head") == head else None)
+    verdict = assess_build(state, head, groups, current_inputs(state), suite, review, dropped, changed(repo), proof)
     pending = pending_reviews(run, state, ledger(run), groups["done"])
     if pending:
         verdict["reasons"].append("independent task review required: " + ", ".join(pending))
@@ -375,8 +385,11 @@ def cmd_status(run: Path):
             + (f" ({dropped} outside the diff dropped)" if dropped else ""))
     commits = int(git(repo, "rev-list", "--count", f"{state['base']}..HEAD")) if is_ancestor(repo, state["base"]) else 0
     ac = verdict["criteria"]
-    line += f", {len(ac['met'])}/{ac['total']} criteria, {verdict['result']}"
-    return save_report(run, {**verdict, "line": line, **groups, "branch": state["branch"],
+    testable = [t for t in state["tasks"] if t["id"] not in proof["exempt"]
+                and (t["id"] in groups["done"] or not exempt_reason(t.get("proof")))]
+    line += (f", {len(ac['met'])}/{ac['total']} criteria, {len(proof['proven'])}/{len(testable)} tests proven"
+             f", {verdict['result']}")
+    return save_report(run, {**verdict, "line": line, "proof": proof, **groups, "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
         "declined": declined, "interrupted": cut})
 
