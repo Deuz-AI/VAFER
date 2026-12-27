@@ -58,4 +58,4 @@ Show the user `<run>/card.md`, the evidence per requirement, translated if they 
 
 ## Resume
 
-Use `resumeFromRunId` next to `scriptPath` for a cut-off workflow with unchanged inputs. Without the id, repeat the launch. Start skips passed tasks still in history, preserves the one-fix limit and repeats missing final verification. Show uncommitted edits and leave them alone. Changed inputs, parked work requiring another attempt or a pre-0.8 ledger need a fresh run folder and reconciled plan.
+Use `resumeFromRunId` next to `scriptPath` for a cut-off workflow with unchanged inputs. Without the id, repeat the launch. Start skips passed tasks still in history, preserves the one-fix limit and repeats missing final verification. Start accepts uncommitted edits when all belong to the next task. Tell the user about them before the relaunch; leave them alone. Changed inputs, parked work requiring another attempt or a pre-0.8 ledger need a fresh run folder and reconciled plan.

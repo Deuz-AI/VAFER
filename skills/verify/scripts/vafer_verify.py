@@ -14,24 +14,29 @@ import time
 from vafer_workspace import FIX, output_dir, prepare_output
 from pathlib import Path
 
-def run_cmd(cmd: str, cwd, log: Path, timeout: int):
-    """Run cmd through the shell with output to log; return (exit code or None on timeout, seconds)."""
+def run_cmd(cmd, cwd, log: Path, timeout: int):
+    """Run cmd through the shell with output to log; return (exit code or None on timeout, seconds).
+    A list of commands runs until one fails: each starts in cwd in a shell of its own, all share the log and the timeout."""
+    cmds = [cmd] if isinstance(cmd, str) else cmd
     log.parent.mkdir(parents=True, exist_ok=True)
-    log.write_bytes(f"$ {cmd}\n".encode("utf-8"))
+    log.write_bytes(f"$ {' && '.join(cmds)}\n".encode("utf-8"))
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
     start = time.monotonic()
     with open(log, "ab") as fh:
-        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             env=env, start_new_session=os.name != "nt")
-        try:
-            code = p.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:  # kill the whole process tree; a timeout is a fail
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
-            else:
-                os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-            code = None
+        for line in cmds:
+            p = subprocess.Popen(line, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 env=env, start_new_session=os.name != "nt")
+            try:
+                code = p.wait(timeout=max(0, start + timeout - time.monotonic()))
+            except subprocess.TimeoutExpired:  # kill the whole process tree; a timeout is a fail
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+                else:
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                code = None
+            if code != 0:
+                break
     return code, round(time.monotonic() - start, 1)
 
 

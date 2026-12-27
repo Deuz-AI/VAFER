@@ -86,6 +86,14 @@ def changed(repo, allowed=()) -> list:
     return out
 
 
+def ignored(repo, names) -> list:
+    """Those of these files that git ignores, so that no commit will hold them. A tracked file is never one of them."""
+    p = git_run(repo, "check-ignore", "-z", "--stdin", data="".join(name + "\0" for name in names).encode("utf-8"))
+    if p.returncode > 1:  # 1 means that it ignores none of them
+        raise ValueError("git check-ignore failed: " + p.stderr.decode("utf-8", "replace").strip())
+    return list(filter(None, p.stdout.decode("utf-8", "replace").split("\0")))
+
+
 def project_file(root, name):
     """The path of a declared file. A link, a folder or a way out of the project is refused."""
     path = root / name

@@ -117,6 +117,20 @@ def check_ready(run, state, task, groups, history):
         raise Refuse(f"{tid} needs a passing commit for {', '.join(waiting)}")
 
 
+def next_task(state, groups):
+    """The first task in plan order that can still be built, or None. A parked task keeps its files to itself and blocks
+    whatever needs it."""
+    out = set(groups["parked"])
+    held = {p.casefold() for task in state["tasks"] if task["id"] in out for p in task["files"]}
+    for task in state["tasks"]:
+        if task["id"] in groups["done"]:
+            continue
+        if task["id"] not in out and not out.intersection(task["needs"]) and not held.intersection(p.casefold() for p in task["files"]):
+            return task
+        out.add(task["id"])
+    return None
+
+
 def patches(run, state, parked) -> dict:
     """The saved edits per parked task or failed correction."""
     return {tid: str(path) for tid in parked if (path := run / "logs" / f"{tid}-parked.patch").is_file()}

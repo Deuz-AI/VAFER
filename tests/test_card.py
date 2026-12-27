@@ -89,7 +89,7 @@ class RunTest(build.RepoCase):
             (self.run / "review.json").write_text(json.dumps(record), encoding="utf-8")
         out = self.cli("status", self.run)[1]
         self.assertEqual(out.get("result"), expected, out)
-        self.assertEqual(out["card"], str(self.run / "card.md"))
+        self.assertEqual(out["card"], str(self.run.resolve() / "card.md"))
         return out, (self.run / "card.md").read_bytes().decode("utf-8")
 
     def assert_points(self, text, reasons):

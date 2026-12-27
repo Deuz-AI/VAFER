@@ -404,6 +404,17 @@ class ParkingTest(BriefCase):
         self.assert_parked()
         self.restore()
 
+    def test_a_run_folder_given_as_a_relative_path(self):
+        self.prepare()
+        self.addCleanup(os.chdir, os.getcwd())
+        for folder in (self.repo, self.repo.parent):  # git itself always runs in the project
+            os.chdir(folder)
+            code, out = self.cli("gate", self.run.resolve().relative_to(folder.resolve()), "--tasks", "T1")
+            self.assertEqual(code, 1, out)
+        self.assertEqual((out["results"][0]["reason"], out["results"][0]["patch"]), ("exit 3", str(self.patch)))
+        self.assert_parked()
+        self.build_one("T2", "src/t2.py")
+
     def test_an_attempt_is_recorded_even_when_the_edits_cannot_be_moved(self):
         import vafer_gate
         self.prepare()
@@ -448,6 +459,131 @@ class HookTest(BriefCase):
 
     def test_also_when_a_file_was_staged_before_the_gate(self):
         self.refuse_then_commit(stage=("src/a.py",))
+
+
+FORMAT = "if grep -q 'a=1' src/a.py; then echo 'a = 1' > src/a.py; {}; fi\n"  # a formatter that runs before the commit
+
+
+class RewritingHookTest(BriefCase):
+    """T1 owns src/a.py and src/b.py. Its test wants the value 1 and leaves a line in runs.log, which is in .git."""
+
+    def prepare(self, hook, wanted="a == 1"):
+        run = ("python -c \"open('.git/runs.log', 'a').write('x'); n = {}; exec(open('src/a.py').read(), n); a = n['a']; "
+               f"assert {wanted}\"")
+        self.small(build.block("T1", files="src/a.py, src/b.py", run=run), build.block("T2"))
+        self.hook(hook)
+        self.write("src/a.py", "a=1\n")
+
+    def runs(self):
+        return len((self.repo / ".git/runs.log").read_text(encoding="utf-8"))
+
+    def assert_one_pass(self, code, out):
+        self.assertEqual((code, out.get("passed"), len(self.ledger())), (0, ["T1"], 1), out)
+        self.assertEqual((self.dirty(), build.git(self.repo, "diff", "--cached", "HEAD")), ("", ""))
+        self.assertEqual(build.git(self.repo, "show", "HEAD:src/a.py"), "a = 1")
+        self.assertEqual((self.ledger()[0]["commit"], build.git(self.repo, "rev-list", "--count", f"{self.head}..HEAD")),
+                         (build.git(self.repo, "rev-parse", "HEAD"), "1"))
+        self.assertEqual(self.runs(), 2)  # the second time on what the hook wrote
+        self.assertEqual(self.gate()[0], 0)
+        self.build_one("T2", "src/t2.py")
+
+    def assert_failed(self, code, out, part):
+        """Nothing is committed, the edits are still there, and the second failure can move them aside."""
+        self.assertEqual((code, out.get("failed")), (1, ["T1"]), out)
+        self.assertIn(part, out["results"][0]["reason"])
+        self.assertEqual(build.git(self.repo, "rev-parse", "HEAD"), self.head)
+        self.assertEqual(build.git(self.repo, "diff", "--cached", "HEAD"), "")
+        self.assertIn("src/a.py", self.dirty())
+
+    def test_a_hook_that_formats_and_stages_the_file(self):
+        self.prepare(FORMAT.format("git add src/a.py"))
+        self.assert_one_pass(*self.gate())
+
+    def test_a_hook_that_formats_the_file_and_refuses_the_commit(self):
+        self.prepare(FORMAT.format("exit 1"))
+        self.assert_one_pass(*self.gate())
+
+    def test_a_test_that_fails_on_the_rewritten_file(self):
+        for end in ("git add src/a.py", "exit 1"):
+            with self.subTest(end):
+                self.tearDown()
+                self.setUp()
+                self.prepare(FORMAT.format(end).replace("a = 1", "a = 2"))
+                self.assert_failed(*self.gate(), "as a commit hook rewrote them: exit 1")
+                self.assertEqual((self.repo / "src/a.py").read_text(encoding="utf-8"), "a = 2\n")
+                self.assertEqual(self.gate()[0], 1)
+                self.assertEqual((self.dirty(), build.git(self.repo, "rev-parse", "HEAD")), ("", self.head))
+
+    def test_a_second_rewrite_is_a_failure(self):
+        self.prepare("echo '#' >> src/a.py\nexit 1\n")
+        self.assert_failed(*self.gate(), "git add or commit failed")
+        self.assertEqual(self.runs(), 2)
+        self.tearDown()
+        self.setUp()
+        self.prepare("echo '#' >> src/a.py\n[ -e .git/once ] && git add src/a.py && exit 0\ntouch .git/once\nexit 1\n")
+        self.assert_failed(*self.gate(), "a commit hook changed the tested files")
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_version_in_the_commit_that_is_not_on_disk(self):
+        self.prepare("blob=$(echo 'a = 1' | git hash-object -w --stdin)\ngit update-index --cacheinfo 100644,$blob,src/a.py\n")
+        self.assert_failed(*self.gate(), "in the commit alone")
+        self.assertEqual((self.repo / "src/a.py").read_text(encoding="utf-8"), "a=1\n")
+
+    def test_a_file_of_nobody_in_the_commit_or_the_tree(self):
+        for more in ("git add src/a.py extra.txt", "exit 1"):
+            with self.subTest(more):
+                self.tearDown()
+                self.setUp()
+                self.prepare(FORMAT.format("echo x > extra.txt; " + more))
+                code, out = self.gate()
+                self.assertEqual((code, out.get("failed"), self.runs()), (1, ["T1"], 1), out)
+
+
+class IgnoredFileTest(BriefCase):
+    def test_a_commit_without_a_declared_file_does_not_pass(self):
+        self.write(".gitignore", "build/\n*.lock\n")
+        self.write("old.lock", "1\n")
+        build.git(self.repo, "add", "-f", ".gitignore", "old.lock")
+        build.git(self.repo, "commit", "-q", "-m", "before")
+        self.small(build.block("T1", files="build/prices.json, test_a.py, .gitignore, old.lock"))
+        self.write("build/prices.json", "{}\n")
+        self.write("test_a.py", "x = 1\n")
+        self.write("old.lock", "2\n")  # tracked, so the pattern does not matter
+        code, out = self.gate()
+        self.assertEqual((code, out.get("failed")), (1, ["T1"]), out)
+        self.assertEqual(out["results"][0]["reason"],
+                         "git ignores these declared files, so the commit would lack them: build/prices.json")
+        self.assertEqual(build.git(self.repo, "rev-parse", "HEAD"), self.head)
+        self.write(".gitignore", "*.lock\n")
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.committed(), [".gitignore", "build/prices.json", "old.lock", "test_a.py"])
+
+
+class MessageTest(BriefCase):
+    def test_a_project_can_ask_for_a_form(self):
+        self.small(build.block("T1"), build.block("T2"))
+        hook = self.repo / ".git/hooks/commit-msg"
+        hook.write_text("#!/bin/sh\ngrep -Eq '^(feat|fix)' \"$1\"\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        self.write("src/t1.py", "x = 1\n")
+        for bad in ("", "  ", "feat: a\nb", "feat: a\n"):
+            code, out = self.gate("T1", "--message", bad)
+            self.assertEqual((code, "--message" in out["error"]), (2, True), out)
+        self.assertEqual(self.cli("gate", self.run, "--blocked", "T1", "--message", "feat: a")[0], 2)
+        self.assertFalse((self.run / "ledger.jsonl").exists())
+        code, out = self.gate("T1", "--message", "feat(export): write the header row")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%s"), "feat(export): write the header row")
+        hook.unlink()
+        self.build_one("T2", "src/t2.py")
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%s"), "T2: Step")
+
+    def test_the_briefs_say_when_to_use_it(self):
+        for name in ("implement", "fix"):
+            text = (BRIEFS / f"{name}.md").read_text(encoding="utf-8")
+            for part in ('add `--message "', "without double quotes, backticks and dollar signs", "formatter and linter"):
+                self.assertIn(part, text, name)
 
 
 class HandMadeCommitTest(BriefCase):

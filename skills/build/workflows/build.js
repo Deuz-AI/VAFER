@@ -38,7 +38,7 @@ const START = obj(['ok'], {
   flags: list(obj(['kind'], { kind: str(), task: { type: ['string', 'null'] }, detail: str() })),
   goal: str(), branch: str(), base: str(), verified: bool,
   tasks: list(obj(['id', 'title', 'files', 'needs', 'risk', 'effort'], { id: str(), title: str(), files: strs, needs: strs, risk: str(), effort: str() })),
-  done: strs, pending_reviews: strs, parked: strs, held: strs, retrying: strs,
+  done: strs, pending_reviews: strs, parked: strs, held: strs, retrying: strs, unfinished: strs,
 })
 const GATE = obj(['ok'], {
   ok: bool, error: str('the error text when the script refused'),
@@ -107,6 +107,7 @@ const dropped = L.tasks ? tasks.slice(L.tasks).map((t) => t.id) : []
 const todo = tasks.filter((t) => !dropped.includes(t.id))
 if (dropped.length) log(`limits: building ${todo.length} of ${tasks.length} tasks; dropped ${dropped.join(', ')}`)
 log(short(S.goal) + ' · ' + todo.length + say(' görev · ', ' tasks · ') + S.branch)
+if ((S.unfinished || []).length) log(say('Yarım kalan düzenlemelerle sürüyor: ', 'Going on with unfinished edits: ') + S.unfinished.join(', '))
 const stop = (error) => ({ ...state({ dropped }), ok: false, result: 'INCOMPLETE', error })
 
 const reviewTask = async (id) => {

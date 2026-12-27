@@ -152,6 +152,22 @@ class LintTest(unittest.TestCase):
                      plan(block("T1", files="../out.py")), plan(block("T1", files="src/*.py"))):
             self.assertEqual(len(self.kinds(text)), 1, text)
 
+    def test_a_file_that_git_ignores_is_flagged_where_the_repository_is_known(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, text = Path(tmp).resolve(), plan(block("T1", files="build/a.json, src/a.py"), block("T2", files="build/kept.json"))
+            path = repo / "plan.md"
+            look = lambda text: path.write_text(text, encoding="utf-8") and [  # noqa: E731
+                (f["kind"], f["task"], f["detail"].partition(":")[0]) for f in vb.cmd_lint(path)[1]["flags"]]
+            self.assertEqual(look(text), [])  # no repository
+            git(repo, "init", "-q")
+            for name in (".gitignore", "build/kept.json"):
+                (repo / name).parent.mkdir(exist_ok=True)
+                (repo / name).write_text("build/\n", encoding="utf-8")
+                git(repo, "add", "-f", name)
+            self.assertEqual(look(text), [("ignored-file", "T1", "build/a.json")])
+            self.assertFalse(vb.cmd_lint(path)[1]["ok"])
+            self.assertEqual(look(text.replace("src/a.py", "src/a.py, .gitignore")), [])
+
     def test_consumes_must_come_from_a_needed_task(self):
         sibling = plan(block("T1", produces="greet"), block("T2", consumes="greet"))
         self.assertEqual(self.kinds(sibling), ["unproduced"])
@@ -250,6 +266,39 @@ class StartTest(RepoCase):
         self.assertEqual((code, out["ok"]), (2, False))
         self.assertIn("README.md", out["error"])
         self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+
+    def test_an_unknown_author_is_refused_before_anything_is_created(self):
+        for key in ("user.name", "user.email"):
+            git(self.repo, "config", "--unset", key)
+        git(self.repo, "config", "user.useConfigOnly", "true")  # no guess from the name of the machine
+        code, out = self.start()
+        self.assertEqual((code, "user.name" in out["error"], "user.email" in out["error"]), (2, True, True), out)
+        self.assertEqual(git(self.repo, "branch", "--show-current"), "main")
+        self.assertFalse((self.run / "run.json").exists())
+
+    def test_a_resume_goes_on_with_the_edits_of_the_next_task(self):
+        text = plan(block("T1", files="src/a.py"), block("T2", files="src/b.py", needs="T1"), block("T3", files="src/A.py"),
+                    block("T4", needs="T3"), block("T5", files="src/e.py, tests/test_e.py"), block("T6"))
+        self.write("src/a.py", "x = 1\n")
+        self.assertEqual(self.start(text)[0], 2)  # a new run takes over nothing
+        (self.repo / "src/a.py").unlink()
+        self.assertEqual(self.start(text)[1]["unfinished"], [])
+        self.write("src/a.py", "x = 1\n")
+        code, out = self.start(text)
+        self.assertEqual((code, out.get("unfinished")), (0, ["src/a.py"]), out)
+        for _ in range(2):
+            self.cli("gate", self.run, "--blocked", "T1")
+        self.write("tests/test_e.py", "x = 1\n")  # T2 and T4 wait for a parked task, T3 shares its file
+        code, out = self.start(text)
+        self.assertEqual((code, out.get("unfinished"), out.get("parked")), (0, ["tests/test_e.py"], ["T1"]), out)
+        for other in ("src/t6.py", "notes.txt"):
+            self.write(other, "mine\n")
+            code, out = self.start(text)
+            self.assertEqual((code, "uncommitted" in out["error"], other in out["error"]), (2, True, True), out)
+            (self.repo / other).unlink()
+        self.assertEqual(self.cli("gate", self.run, "--tasks", "T5")[0], 0)
+        self.write("src/e.py", "late\n")  # the task is done
+        self.assertEqual(self.start(text)[0], 2)
 
     def test_start_on_main_creates_branch_and_records_base(self):
         head = git(self.repo, "rev-parse", "HEAD")
@@ -680,6 +729,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("HEAD is not on vafer-build/run", result["error"])
         self.assertEqual((result["branch"], result["done"]), ("vafer-build/run", ["T1"]))
 
+    def test_a_resume_names_the_unfinished_edits_and_builds_the_task(self):
+        played = self.play(start={**START, "done": ["T1"], "tasks": START["tasks"][1:], "unfinished": ["docs/greet guide.md"]})
+        self.assertEqual(self.labels(played), ["start", "impl:T2", "impl:T3", "review"])
+        self.assertIn("Going on with unfinished edits: docs/greet guide.md", played["logs"])
+
     def test_limits_and_review_switch_shrink_the_run(self):
         played = self.play(args={**ARGS, "limits": {"tasks": 2}, "review": False})
         self.assertEqual(self.labels(played), ["start", "impl:T1", "impl:T2"])
@@ -801,7 +855,7 @@ class SkillHygieneTest(unittest.TestCase):
         for rel in re.findall(r"\b((?:references|scripts|workflows)/[\w.-]+)", body):
             self.assertTrue((SKILL_DIR / rel).is_file(), rel)
         for part in ("workflows/build.js", "references/plan-format.md", "scripts/vafer_build.py", " lint ", " status ",
-                     "resumeFromRunId"):
+                     "resumeFromRunId", "Tell the user about them before the relaunch"):
             self.assertIn(part, body)
 
     def test_workflow_budget(self):

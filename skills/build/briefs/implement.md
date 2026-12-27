@@ -21,6 +21,7 @@ Test command, run from the working tree: {{run_line}}
 - Write or change the test first. Run the test command and see it fail for the reason you expect. Then write the code until the command exits 0.
 - Assert the new behaviour with exact values. The gate also runs your test without your change, and sometimes with your new Python functions emptied. It refuses a test that still passes.
 - Stay inside the files above. Create no worktree and nothing outside the working tree.
+- Run the project's own formatter and linter on your files before the gate, when there are any.
 - Leave git to the gate: no add, commit, stash, reset, restore, checkout or clean.
 - Where the task leaves a choice open, decide it and report it as a ruling: "decided X because Y; cost if wrong Z".
 
@@ -31,6 +32,8 @@ When the test command passes, run the gate once, from the working tree:
     {{gate}}
 
 It runs your test, runs it again without your change and commits your files. That can take several minutes. Give your shell tool its longest timeout, or run the command in the background and wait for it to end.
+
+When `git log` shows that commit messages here follow a fixed form, add `--message "<message in that form>"`. Write sentences and messages without double quotes, backticks and dollar signs: a shell acts on those.
 
 - Exit 0: the task is committed. Change nothing more and report pass.
 - Exit 1: this attempt failed and is recorded. Stop and report fail with the printed reason.

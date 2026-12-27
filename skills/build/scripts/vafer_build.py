@@ -7,29 +7,33 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       tasks: [{id, title, files, needs, consumes, produces, covers, run, proof, risk, effort, do}] in plan order, which
       is build order; flags: [{kind, task, detail}]; est_agents: start, one per task and per high-risk task, review.
   start <run> <plan.md> <repo> [--python python]  -> the lint fields plus {run, repo, branch, created_branch, base, done,
-      verified, parked, held, retrying, pending_reviews}. tasks and the estimates cover only what is still to build,
-      as {id, title, files, needs, risk, effort}; held: the files of parked tasks, which no other task may touch.
-      Refuses a dirty tree, creates vafer-build/<run name> when on main or master, records the base and resumes
-      from <run>/ledger.jsonl. --python is the launcher in the commands that a brief prints; a resume keeps it.
+      verified, parked, held, retrying, unfinished, pending_reviews}. tasks and the estimates cover only what is still
+      to build, as {id, title, files, needs, risk, effort}; held: the files of parked tasks, which no other task may touch.
+      Refuses a git without a known author and a dirty tree, creates vafer-build/<run name> when on main or master,
+      records the base and resumes from <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
+      the next task to build, and names them in unfinished. --python is the launcher in the commands that a brief
+      prints; a resume keeps it.
   brief <run> implement|check|review|fix [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
       It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
       the shorter brief that judges it.
-  gate <run> --tasks T1 [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
+  gate <run> --tasks T1 [--message "..."] [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
       -> {ok, results, passed, failed, stray}. --blocked records a failed attempt without a test.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
-      files as "<id>: <title>". Before the commit it runs the test again with the work files put back to HEAD
+      files as "<id>: <title>", or with the text after --message. A declared file that git ignores is a fail.
+      Before the commit it runs the test again with the work files put back to HEAD
       (logs/<id>-removed.log): a pass there is a fail here. If that run breaks before an assertion, one more keeps the
       Python files but empties the functions the task added or changed (logs/<id>-emptied.log).
       proof: {result: proven|weak|exempt|vacuous, reason, exit, seconds}.
       results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?}], tail
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
-      When git refuses the commit, the index is again what it was. The second failed attempt parks the task: its edits
+      When a commit hook rewrites the task's files, as a formatter does, the test runs once more on them before the commit
+      counts. When git refuses the commit, the index is again what it was. The second failed attempt parks the task: its edits
       move to logs/<id>-parked.patch, which git apply restores, and its files go back to HEAD.
-  gate <run> --fix [--exempt "<reason>"] [--timeout 1800]  or  gate <run> --fix --blocked [--reason "..."]
+  gate <run> --fix [--exempt "<reason>"] [--message "..."] [--timeout 1800]  or  gate <run> --fix --blocked [--reason "..."]
       -> the same object for the one correction after a current branch review with open points, recorded as task R1.
-      It may change every file the plan declares and runs the Run lines of the tasks that declare a changed file, or
-      the Suite line when that had failed at this HEAD, which then counts as the run without the change. A pass is
-      committed as "R1: Fix review findings". A failure is final: the edits move to logs/R1-parked.patch and the tree
+      It may change every file the plan declares and runs the Run lines of the tasks that declare a changed file one
+      after the other, or the Suite line when that had failed at this HEAD, which then counts as the run without the
+      change. A pass is committed as "R1: Fix review findings", or with the text after --message. A failure is final: the edits move to logs/R1-parked.patch and the tree
       returns to HEAD. With --exempt the proof is weak and the next review has to judge the reason. Nothing changed but
       logs/R1-notes.md written: status rejected, exit 0.
   package <run> [--timeout 1800]  -> {ok, diff, stat, commits, files, suite: {cmd, exit, seconds, last_line, log,
@@ -63,7 +67,8 @@ from vafer_fix import cmd_fix, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
 from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, read_text
 from vafer_proof import restore
-from vafer_run import Refuse, branch_of, current_inputs, is_ancestor, ledger, load, patches, proofs, task_groups, unrecorded
+from vafer_run import (Refuse, branch_of, current_inputs, is_ancestor, ledger, load, next_task, patches, proofs, task_groups,
+                       unrecorded)
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 from vafer_workspace import FIX, check_fresh_build, output_dir, pending_inputs, prepare_output
 
@@ -91,9 +96,12 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     top = git(repo, "rev-parse", "--show-toplevel")
     if not os.path.samefile(top, repo):
         raise Refuse(f"repo must be the top of a git working tree: {top}")
-    if dirty := changed(repo, pending_inputs(repo, run, plan, result["spec"])):
-        raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(dirty[:10]))
+    if any(git_run(repo, "var", who).returncode for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+        raise Refuse("git does not know who commits; set user.name and user.email with git config first")
     old = load(run) if (run / "run.json").is_file() else None
+    unfinished = changed(repo, pending_inputs(repo, run, plan, result["spec"]))
+    if unfinished and not (old and (task := next_task(old, task_groups(run, old))) and set(unfinished) <= set(task["files"])):
+        raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(unfinished[:10]))
     branch, created = branch_of(repo), False
     if old:
         if Path(old["repo"]).resolve() != repo or old.get("fingerprint") != result["fingerprint"]:
@@ -133,7 +141,8 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     return 0, {**result, "run": str(run), "repo": str(repo), "branch": branch, "created_branch": created,
                "base": base, "done": done, "verified": verified, "tasks": left, "pending_reviews": pending,
                "parked": parked, "held": [f for t in result["tasks"] if t["id"] in parked for f in t["files"]],
-               "retrying": groups["failed"], **estimate(left, len(pending), final=(left or done) and not verified)}
+               "retrying": groups["failed"], "unfinished": unfinished,
+               **estimate(left, len(pending), final=(left or done) and not verified)}
 
 def cmd_package(run: Path, timeout: int):
     state = load(run)
@@ -225,12 +234,17 @@ def gate(a):
     if a.fix:
         if a.tasks or a.blocked:
             raise Refuse("--fix takes no task")
-        return cmd_fix(a.run, a.timeout or 1800, a.exempt, a.blocked is not None, a.reason)
+        return cmd_fix(a.run, a.timeout or 1800, a.exempt, a.blocked is not None, a.reason, a.message)
     if a.exempt is not None:
         raise Refuse("--exempt belongs to --fix; a task has its Proof line in the plan")
     if a.blocked == "":
         raise Refuse("name the task after --blocked")
-    return cmd_gate(a.run, items(a.tasks, r"[,;\s]+"), a.timeout or 600, items(a.blocked), a.reason)
+    return cmd_gate(a.run, items(a.tasks, r"[,;\s]+"), a.timeout or 600, items(a.blocked), a.reason, a.message)
+
+def run_folder(run: Path) -> Path:
+    """The absolute path of an existing run, however it was typed. Git runs in the project, not where the command was typed."""
+    repo = read_record(run / "run.json").get("repo")
+    return output_dir(repo, run) if isinstance(repo, str) else run
 
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
@@ -249,11 +263,14 @@ def main(argv=None) -> int:
         sub.choices["gate"].add_argument(option, default="")
     sub.choices["gate"].add_argument("--blocked", nargs="?", const="")
     sub.choices["gate"].add_argument("--fix", action="store_true")
-    sub.choices["gate"].add_argument("--exempt")
+    for option in ("--exempt", "--message"):
+        sub.choices["gate"].add_argument(option)
     sub.choices["brief"].add_argument("role")
     sub.choices["brief"].add_argument("--task")
     try:
         a = parser.parse_args(argv)
+        if a.cmd in ("gate", "package", "status"):
+            a.run = run_folder(a.run)
         code, out = {"doctor": lambda: inspect_run(a.run), "finish": lambda: inspect_run(a.run),
                      "lint": lambda: cmd_lint(a.plan),
                      "start": lambda: cmd_start(a.run, a.plan, a.repo, a.python),

@@ -81,7 +81,8 @@ class DeliverySafety(build.RepoCase):
         self.assertEqual(self.cli("gate", self.run, "--tasks", "T2")[0], 2)
 
     def test_rewriting_commit_hook_cannot_earn_a_pass(self):
-        self.start()
+        run = "python -c \"assert open('src/t1.py').read() == 'before'\""
+        self.start(build.plan(build.block("T1", run=run)))
         hook = self.repo / ".git/hooks/pre-commit"
         hook.write_text("#!/bin/sh\necho changed > src/t1.py\ngit add src/t1.py\n", newline="\n")
         hook.chmod(0o755)

@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+from vafer_delivery import ignored
+
 MAX_TASKS = 12
 MINUTES = {"low": 2, "medium": 3, "high": 10}  # per task, by its effort
 TASK_HEAD = re.compile(r"^##\s+(T\d+)\s*:\s*(.*?)\s*$")
@@ -192,9 +194,8 @@ def lint_file(plan: Path, repo: Path | None = None):
     text = read_text(plan)
     spec = parse(text)[0].get("Spec")
     spec_path, spec_text = None, ""
-    if repo is None:
-        repo = next((p for p in plan.resolve().parents if (p / ".git").exists()), Path.cwd())
-    repo = repo.resolve()
+    known = repo or next((p for p in plan.resolve().parents if (p / ".git").exists()), None)
+    repo = (known or Path.cwd()).resolve()
     if spec:
         sibling = plan.resolve().parent / spec
         spec_path = (sibling if sibling.is_file() else repo / spec).resolve()
@@ -209,6 +210,16 @@ def lint_file(plan: Path, repo: Path | None = None):
                 result["flags"].append({"kind": "bad-path", "task": task["id"],
                                         "detail": f"{name}: expected a project file"})
                 result["ok"] = False
+    # a plan that declares a .gitignore file may change what git ignores, so there only the gate can tell
+    names = [name for task in result["tasks"] for name in task["files"]]
+    if known and not any(name.split("/")[-1] == ".gitignore" for name in names):
+        try:
+            hidden = ignored(repo, names)
+        except ValueError:  # no repository, or a path that already has a flag
+            hidden = []
+        result["flags"] += [{"kind": "ignored-file", "task": task["id"], "detail": f"{name}: git ignores this file, so no commit would hold it"}
+                            for task in result["tasks"] for name in task["files"] if name in hidden]
+        result["ok"] = not result["flags"]
     if spec_path:
         result["spec"] = str(spec_path)
         if not spec_path.is_file():

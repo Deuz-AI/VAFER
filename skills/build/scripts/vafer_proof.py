@@ -178,7 +178,7 @@ def rerun(repo, run, task, versions, log, limit):
     try:
         for name, version in versions.items():
             patient(lambda: put(root, root / name, version))
-        return run_cmd(task["run"], repo, log, limit)
+        return run_cmd(task.get("lines") or task["run"], repo, log, limit)
     finally:
         put_back(repo, run, marker)
 
@@ -187,6 +187,12 @@ def index_lines(entries, names, none) -> bytes:
     """Input for git update-index: these entries, and no entry for the other names."""
     lines = [f"0 {none}\t{name}\0" for name in names if name not in entries]
     return "".join(lines + [f"{kind} {blob}\t{name}\0" for name, (kind, blob) in entries.items()]).encode("utf-8")
+
+
+def unstage(repo, names):
+    """Give these files the index entries that HEAD has. The files on disk stay as they are."""
+    none = "0" * len(git(repo, "rev-parse", "HEAD"))
+    git(repo, "update-index", "-z", "--index-info", data=index_lines(head_entries(repo, names), names, none))
 
 
 def save_patch(repo, run, patch, now, new, head, none):
@@ -232,7 +238,7 @@ def park(repo, run, task) -> str:
         back = {name: version and {"blob": git(repo, "-c", "core.fsync=loose-object", "hash-object", "-w", "--no-filters", "--stdin",
                                                data=version[0]), "mode": version[1], "sha256": digest(version)}
                 for name, version in old.items()}
-        git(repo, "update-index", "-z", "--index-info", data=index_lines(head, work, none))
+        unstage(repo, work)
         put_back(repo, run, mark(repo, run, task, work, {
             name: {"new": back[name], "old": digest(now[name])} for name in work}))
     return str(patch) if patch.is_file() else ""

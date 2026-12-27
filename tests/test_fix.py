@@ -295,6 +295,46 @@ class FixGateTest(FixCase):
         self.status()
         self.assertIn("\n| 2 review points | R1 ", self.card())
 
+    def test_each_run_line_starts_in_the_working_tree(self):
+        text = plan()
+        for name in ("price", "tax"):
+            text = text.replace(f"tests/test_{name}.py", f"web/test_{name}.py").replace(f": {name}.py", f": web/{name}.py").replace(
+                f"{SUITE} -p test_{name}.py", f"cd web && python -m unittest test_{name}")
+        self.run.mkdir(parents=True)
+        (self.run / "spec.md").write_text(SPEC, encoding="utf-8")
+        self.assertEqual(self.start(text.replace(f"Suite: {SUITE}", "Suite: python -m unittest discover -s web"))[0], 0)
+        move = lambda files: {"web/" + name.split("/")[-1]: data for name, data in files.items()}  # noqa: E731
+        for tid, files in WORK.items():
+            self.put(move(files))
+            self.assertEqual(self.cli("gate", self.run, "--tasks", tid)[0], 0)
+        self.package()
+        self.review({**FINDING, "file": "web/price.py"})
+        self.put(move({**CORRECTION, "tax.py": TAX_FIXED, "tests/test_tax.py": SEES_TAX}))
+        code, out, entry = self.fix()
+        self.assertEqual((code, entry["proof"]["result"], len(self.committed())), (0, "proven", 4), out)
+        self.assertEqual((self.run / "logs/R1.log").read_text(encoding="utf-8").count("Ran 1 test in"), 2)
+
+    def test_a_message_of_the_projects_own_form(self):
+        self.ready()
+        self.review(FINDING)
+        self.put(CORRECTION)
+        self.assertEqual(self.fix("--message", " ")[0], 2)
+        self.assertEqual(self.fix("--blocked", "--message", "fix: x")[0], 2)
+        code, out, _ = self.fix("--message", "fix: stop at zero")
+        self.assertEqual((code, build.git(self.repo, "log", "-1", "--format=%s")), (0, "fix: stop at zero"), out)
+
+    def test_a_hook_that_formats_the_correction(self):
+        self.ready()
+        self.review(FINDING)
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\ngrep -q formatted price.py && exit 0\necho '# formatted' >> price.py\ngit add price.py\n",
+                        encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        self.put(CORRECTION)
+        code, out, entry = self.fix()
+        self.assertEqual((code, self.state()), (0, (entry["commit"], "")), out)
+        self.assertEqual(build.git(self.repo, "show", "HEAD:price.py"), NET_FIXED + "# formatted")
+
     def test_a_correction_that_no_test_notices_is_taken_out_again(self):
         self.ready()
         before = self.review(FINDING)
@@ -464,6 +504,17 @@ class FixGateTest(FixCase):
 
 
 class JoinedOutputTest(unittest.TestCase):
+    def test_several_commands_share_one_log_and_one_time_limit(self):
+        from vafer_verify import run_cmd
+        say = "python -c \"print('{}'); raise SystemExit({})\""
+        nap = 'python -c "import time; time.sleep(4)"'
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "x.log"
+            self.assertEqual(run_cmd([say.format("one", 0), say.format("two", 4), say.format("three", 0)], tmp, log, 60)[0], 4)
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines()[1:], ["one", "two"])
+            code, seconds = run_cmd([nap, nap], tmp, log, 6)
+            self.assertEqual((code, seconds < 8), (None, True), seconds)
+
     def test_a_skipped_part_does_not_hide_the_tests_that_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "x.log"

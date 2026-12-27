@@ -6,16 +6,17 @@ import json
 import os
 import shutil
 
-from vafer_delivery import changed, git, git_run, payload, record
+from vafer_delivery import changed, git, git_run, ignored, payload, record
 from vafer_plan import read_text
-from vafer_proof import check, park, patient
+from vafer_proof import check, park, patient, unstage
 from vafer_run import Refuse, branch_of, check_ready, current_inputs, ledger, load, task_groups
 from vafer_verify import run_cmd, test_result
 
 TAIL = 30
 
 
-def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason=""):
+def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason="", message=None):
+    check_message(message, blocked)
     state = load(run)
     tasks = {t["id"]: t for t in state["tasks"]}
     ids = list(ids or blocked)
@@ -34,8 +35,13 @@ def cmd_gate(run: Path, ids: list, timeout: int, blocked=(), reason=""):
             raise Refuse("completed task has new edits")
         return answer(state, tasks[tid], history[tid][-1])
     check_ready(run, state, tasks[tid], groups, history)
-    return answer(state, tasks[tid], attempt(run, state, tasks[tid], timeout, blocked_reason(reason) if blocked else "",
-                                             last=tid in groups["failed"]))
+    return answer(state, tasks[tid], attempt(run, state, {**tasks[tid], "message": message}, timeout,
+                                             blocked_reason(reason) if blocked else "", last=tid in groups["failed"]))
+
+
+def check_message(message, blocked):
+    if message is not None and (blocked or not message.strip() or message.splitlines() != [message]):
+        raise Refuse("--message needs one line of text, and a commit to make")
 
 
 def blocked_reason(reason) -> str:
@@ -69,7 +75,7 @@ def attempt(run, state, task, timeout, blocked, last, more=None) -> dict:
         code, seconds, outcome, reason = None, 0, "FAIL", blocked
     else:
         before = snapshot(state, task)
-        code, seconds = run_cmd(task["run"], state["repo"], log, timeout)
+        code, seconds = run_cmd(task.get("lines") or task["run"], state["repo"], log, timeout)
         outcome = test_result(log, code)
         reason = ("no tests discovered" if outcome == "INCOMPLETE" else "timeout" if code is None else f"exit {code}")
         if outcome == "PASS":
@@ -103,6 +109,8 @@ def prove_and_commit(run, state, task, timeout, log, before, seconds):
         raise Refuse("task files or HEAD changed during test")
     now = set(changed(repo))
     mine = [f for f in task["files"] if f in now]
+    if hidden := [f for f in ignored(repo, task["files"]) if Path(repo, f).exists()]:
+        return None, "git ignores these declared files, so the commit would lack them: " + ", ".join(hidden), None
     proof = check(repo, run, task, seconds, timeout) if mine else None
     if before != snapshot(state, task):
         raise Refuse("task files or HEAD changed during the run without the change")
@@ -110,12 +118,50 @@ def prove_and_commit(run, state, task, timeout, log, before, seconds):
         return None, "the Run line passed but no declared file changed", None
     if proof["result"] == "vacuous":
         return None, proof["reason"], proof
-    return *commit_files(repo, mine, f"{task['id']}: {task['title']}", log), proof
+    return *commit_task(run, state, task, timeout, log, before), proof
+
+
+def commit_task(run, state, task, timeout, log, before):
+    """Commit the task's changed files. Returns (commit, reason), one of them None. A hook may rewrite them once, as a
+    formatter does: then the test has to pass on what the hook wrote. Until it has, the branch stays where it was and the
+    edits stay in the tree, so a gate killed in between can simply run again."""
+    repo, names, head = state["repo"], list(dict.fromkeys(task["files"])), before[0]
+    for last in (False, True):
+        now = set(changed(repo))
+        made, reason = commit_files(repo, [f for f in names if f in now], task.get("message") or f"{task['id']}: {task['title']}", log)
+        if made and not reason:
+            return made, None
+        if made:
+            if set(filter(None, git(repo, "diff", "--name-only", "--no-renames", "-z", head, made).split("\0"))) - set(names):
+                return None, reason
+            unstage(repo, names)
+            on_disk = not set(changed(repo)).intersection(names)
+            move_branch(repo, made, head, names)
+            reason = "a commit hook changed the tested files"
+            if not on_disk:
+                return None, reason + " in the commit alone"
+        if last or set(changed(repo)) - set(names) or (rewritten := snapshot(state, task)) == before:
+            return None, reason
+        code, _ = run_cmd(task.get("lines") or task["run"], repo, log, timeout)
+        if test_result(log, code) != "PASS":
+            return None, "the test does not pass on the files as a commit hook rewrote them: " + ("timeout" if code is None else f"exit {code}")
+        if rewritten != snapshot(state, task):
+            raise Refuse("task files or HEAD changed during test")
+        if made:
+            move_branch(repo, head, made, names)
+            return made, None
+
+
+def move_branch(repo, old, new, names):
+    """Move the branch between two commits that differ in these files alone, and their index entries with it.
+    The files on disk stay as they are."""
+    git(repo, "update-ref", "-m", "vafer gate", "HEAD", new, old)
+    unstage(repo, names)
 
 
 def commit_files(repo, files, message, log):
-    """Commit exactly these files. Returns (commit, reason), one of them None. Without a commit the index is again
-    what it was before, so a refusing hook leaves nothing staged."""
+    """Commit exactly these files. Returns (commit, reason): both when a hook changed what was tested, otherwise one of
+    them is None. Without a commit the index is again what it was before, so a refusing hook leaves nothing staged."""
     head, index, tested = git(repo, "rev-parse", "HEAD"), Path(repo, git(repo, "rev-parse", "--git-path", "index")), None
     kept = index.with_name("index.vafer")
     shutil.copy2(index, kept)  # with its time, by which git tells which files it has to read again
@@ -133,6 +179,5 @@ def commit_files(repo, files, message, log):
         fh.write(b"".join(p.stdout + p.stderr for p in steps))
     if any(p.returncode for p in steps):
         return None, "git add or commit failed; see the log"
-    if git(repo, "rev-parse", "HEAD^{tree}") != tested:
-        return None, "commit hook changed tested files; inspect HEAD before retry"
-    return git(repo, "rev-parse", "HEAD"), None
+    same = git(repo, "rev-parse", "HEAD^{tree}") == tested
+    return git(repo, "rev-parse", "HEAD"), None if same else "commit hook changed tested files; inspect HEAD before retry"

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from vafer_delivery import DIFF, changed, git, has_text
-from vafer_gate import answer, attempt, blocked_reason, keep
+from vafer_gate import answer, attempt, blocked_reason, check_message, keep
 from vafer_plan import criterion_texts, norm_path, read_text
 from vafer_run import Refuse, correction, is_ancestor, ledger, load, task_groups
 from vafer_verify import judged, on_commit_alone, read_record, review_state, suite_state
@@ -110,14 +110,15 @@ def notes(run) -> Path:
     return run / f"logs/{FIX}-notes.md"
 
 
-def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason=""):
+def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason="", message=None):
     """gate --fix: test, prove and commit the correction like a task. There is one attempt, whatever comes of it."""
     if reason and not blocked:
         raise Refuse("--reason belongs to --blocked")
     if exempt is not None and (blocked or not re.search(r"\w", exempt)):
         raise Refuse("--exempt needs a reason, and a correction to commit")
+    check_message(message, blocked)
     state = load(run)
-    history, task = ledger(run), {"id": FIX, "title": TITLE, "files": declared(state)}
+    history, task = ledger(run), {"id": FIX, "title": TITLE, "files": declared(state), "message": message}
     if used := history.get(FIX):
         entry = used[-1]
         if changed(state["repo"]) or not (blocked if entry["status"] == "fail" else entry["status"] == "rejected"
@@ -140,8 +141,9 @@ def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason=""):
             raise Refuse(f"no file changed, and logs/{FIX}-notes.md does not say why")
     suite = read_record(run / "suite.json")
     failed = suite_failed(state, head, suite)
-    lines = [t["run"] for t in state["tasks"] if set(t["files"]).intersection(dirty)]
-    task["run"] = state["suite"] if failed else " && ".join(dict.fromkeys(lines))
+    lines = list(dict.fromkeys(t["run"] for t in state["tasks"] if set(t["files"]).intersection(dirty)))
+    task["lines"] = [state["suite"]] if failed else lines  # each one is meant to start in the working tree
+    task["run"] = " && ".join(task["lines"])
     if exempt is not None:
         task["known"] = {"result": "weak", "reason": " ".join(exempt.split())}
     elif failed:
