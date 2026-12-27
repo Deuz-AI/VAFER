@@ -83,7 +83,8 @@ def ignore_research_outputs(run):
     if run.parent.name != "research" or run.parent.parent.name != ".vafer":
         return
     ignore = run / ".gitignore"
-    if ignore.exists() or run.absolute() != run.resolve():
+    real = run.absolute().parents[2].resolve() / ".vafer" / "research" / run.name  # only the project root may be an alias
+    if ignore.exists() or ".." in run.parts or run.resolve() != real:
         return
     names = [".gitignore", "plan.md", "front.md", "back.md", "report.md", "share.md", "evidence.md",
              "check.md", "conflicts.md", "pages/index.tsv", "before-edit/front.md"]

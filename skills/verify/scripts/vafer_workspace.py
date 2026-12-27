@@ -1,5 +1,6 @@
 """Shared path policy for build and verification. Never edit project ignore rules."""
 from pathlib import Path
+import os
 import re
 import stat
 
@@ -13,15 +14,28 @@ def redirected(path):
                                              & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def same_folder(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # a missing or unreadable folder is not the project
+        return False
+
+
 def output_dir(repo, run, *, standalone=False):
-    """Validate the lexical path as well as the resolved path, before mkdir or log writes."""
+    """Validate the lexical path as well as the resolved path, before mkdir or log writes.
+
+    The project root may be spelled another way (a link above it, a Windows short name); nothing below it may.
+    Returns the path under the resolved root, so every spelling of a run gives the same one."""
     repo, run = Path(repo).resolve(), Path(run)
     if ".." in run.parts:
         raise ValueError("parent traversal in output path")
     run = run.absolute()
-    if not run.is_relative_to(repo):
+    # outermost match: a link inside the project that leads back to it stays below the root and is refused
+    root = next((p for p in reversed(run.parents) if same_folder(p, repo)), None)
+    if root is None:
         raise ValueError("output must be inside this project")
-    parts = run.relative_to(repo).parts
+    parts = run.relative_to(root).parts
+    run = repo.joinpath(*parts)
     if (len(parts) < 3 or parts[0] != ".vafer" or parts[1] not in (("verify", "build") if standalone else ("build",))
             or len(parts) > (4 if standalone else 3)
             or (len(parts) == 4 and parts[3] not in ("full", "targeted"))

@@ -70,6 +70,35 @@ def git(repo, *args):
     return out.stdout.strip()
 
 
+def link_dir(link, target):
+    """A folder link that needs no special rights: a junction on Windows, a symlink elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def unlink_dir(link):
+    (os.rmdir if os.name == "nt" else os.unlink)(link)  # the link alone, never what it points at
+
+
+def aliases(case, folder):
+    """Other spellings of an existing folder: through a link and, where the drive has one, its 8.3 short name."""
+    base = Path(tempfile.mkdtemp(prefix="vafer-alias-"))
+    case.addCleanup(shutil.rmtree, base, ignore_errors=True)
+    link_dir(base / "link", folder)
+    case.addCleanup(unlink_dir, base / "link")  # cleanups run last in, first out
+    found = {"link": base / "link"}
+    if os.name == "nt":
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(folder.resolve()), buf, len(buf))
+        if size and Path(buf.value) != folder.resolve():
+            found["short name"] = Path(buf.value)
+    return found
+
+
 class LintTest(unittest.TestCase):
     def kinds(self, text):
         return [f["kind"] for f in vb.lint_text(text)["flags"]]

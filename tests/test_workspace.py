@@ -6,6 +6,7 @@ import unittest
 
 import test_build as build
 import vafer_verify as verify
+from vafer_workspace import output_dir
 
 setUpModule, tearDownModule = build.setUpModule, build.tearDownModule
 
@@ -44,6 +45,90 @@ class WorkspaceTests(build.RepoCase):
             self.run.symlink_to(target, target_is_directory=True)
         self.assert_denied(self.run)
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_build_works_when_the_project_is_reached_through_an_alias(self):
+        for name, parent in build.aliases(self, self.tmp).items():
+            with self.subTest(alias=name):
+                repo = parent / self.repo.name
+                run = repo / ".vafer/build" / name.replace(" ", "-")
+                run.mkdir(parents=True)
+                (run / "plan.md").write_text(build.THREE, encoding="utf-8")
+                code, out = self.cli("start", run, run / "plan.md", repo)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(out["run"], str(self.repo.resolve() / ".vafer/build" / run.name))
+                self.assertEqual(build.git(self.repo, "status", "--porcelain", "-uall"), "")
+                code, out = self.cli("status", run)
+                self.assertNotEqual(code, 2, out)
+
+    def test_standalone_verify_works_through_an_alias(self):
+        for name, parent in build.aliases(self, self.tmp).items():
+            with self.subTest(alias=name):
+                folder = Path(".vafer/verify") / name.replace(" ", "-")
+                repo = self.repo.resolve()
+                code, out = verify.standalone(repo, parent / self.repo.name / folder, "full", build.OK, 10)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(build.git(self.repo, "status", "--porcelain", "-uall"), "")
+                # the real spelling names the same run, so its earlier log is recognised
+                self.assertEqual(verify.standalone(repo, repo / folder, "full", build.OK, 10)[0], 0)
+
+    def test_an_alias_of_the_project_folder_itself_is_accepted(self):
+        for name, repo in build.aliases(self, self.repo).items():
+            with self.subTest(alias=name):
+                run = output_dir(self.repo, repo / ".vafer/build/one")
+                self.assertEqual(str(run), str(self.repo.resolve() / ".vafer/build/one"))
+
+    def test_an_alias_does_not_open_a_way_out_of_the_project(self):
+        shape = "use a dedicated"
+        (self.tmp / "sibling").mkdir()
+        for name, parent in build.aliases(self, self.tmp).items():
+            repo = parent / self.repo.name
+            for path, reason in ((repo / ".vafer/build/../../../sibling", "parent traversal"),
+                                 (parent / "sibling/.vafer/build/one", "inside this project"),
+                                 (repo, "inside this project"), (repo / "src", shape), (repo / ".vafer/build", shape),
+                                 (repo / ".vafer/research/one", shape), (repo / ".vafer/build/one/two/three", shape)):
+                with self.subTest(alias=name, path=path):
+                    self.assert_denied(path)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        output_dir(self.repo, path, standalone=True)
+
+    def test_links_at_or_below_the_metadata_folder_are_refused_through_an_alias(self):
+        target = self.tmp / "external"
+        (target / "build/one").mkdir(parents=True)
+        (target / "one").mkdir()
+        spellings = build.aliases(self, self.tmp)
+        for place in (".vafer", ".vafer/build", ".vafer/build/one", ".vafer/build/one/logs"):
+            link = self.repo / place
+            link.parent.mkdir(parents=True, exist_ok=True)
+            build.link_dir(link, target)
+            try:
+                for name, parent in spellings.items():
+                    with self.subTest(link=place, alias=name):
+                        run = parent / self.repo.name / ".vafer/build/one"
+                        self.assert_denied(run)
+                        with self.assertRaisesRegex(ValueError, "contains a link|linked entry"):
+                            output_dir(self.repo, run)
+            finally:
+                build.unlink_dir(link)
+        self.assertEqual({p.name for p in target.rglob("*")}, {"build", "one"})
+
+    def test_a_link_back_to_the_project_is_not_taken_for_its_root(self):
+        back = self.repo / ".vafer/build/back"
+        back.parent.mkdir(parents=True)
+        build.link_dir(back, self.repo)
+        try:
+            for name, parent in {"none": self.tmp, **build.aliases(self, self.tmp)}.items():
+                with self.subTest(alias=name), self.assertRaisesRegex(ValueError, "use a dedicated"):
+                    output_dir(self.repo, parent / self.repo.name / ".vafer/build/back/.vafer/build/one")
+        finally:
+            build.unlink_dir(back)
+
+    def test_hard_linked_records_are_refused_through_an_alias(self):
+        self.run.mkdir(parents=True)
+        (self.tmp / "private").write_text("user data", encoding="utf-8")
+        os.link(self.tmp / "private", self.run / "verify.json")
+        for name, parent in build.aliases(self, self.tmp).items():
+            with self.subTest(alias=name), self.assertRaisesRegex(ValueError, "linked entry"):
+                output_dir(self.repo, parent / self.repo.name / ".vafer/build" / self.run.name)
 
     def test_dirty_refusal_does_not_create_metadata(self):
         self.write("draft", "user edit")
