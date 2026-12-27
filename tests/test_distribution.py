@@ -15,20 +15,26 @@ import package_codex as package
 import compare_runs as runs
 
 
+def list_new_files(case):
+    """The package ships tracked files. List new skill files in a copy of the index and drop removed ones, so they are
+    tried before the commit that holds them; the repository's own index stays as it is."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout  # noqa: E731
+    index = ROOT / git("rev-parse", "--git-path", "index").strip()
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    copy = Path(folder.name) / "index"
+    shutil.copyfile(index, copy)
+    changed = mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(copy)})
+    changed.start()
+    case.addCleanup(changed.stop)
+    git("add", "--intent-to-add", "--", "skills", ".agents/skills")
+    if gone := git("ls-files", "-z", "--deleted", "--", "skills", ".agents/skills").strip("\0"):
+        git("rm", "-q", "--cached", "--", *gone.split("\0"))
+
+
 class Distribution(unittest.TestCase):
     def setUp(self):
-        """The package ships tracked files. List new skill files in a copy of the index, so they are tried before the
-        commit that adds them; the repository's own index stays as it is."""
-        git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout  # noqa: E731
-        index = ROOT / git("rev-parse", "--git-path", "index").strip()
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        copy = Path(folder.name) / "index"
-        shutil.copyfile(index, copy)
-        changed = mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(copy)})
-        changed.start()
-        self.addCleanup(changed.stop)
-        git("add", "--intent-to-add", "--", "skills")
+        list_new_files(self)
 
     def test_install_and_use_only_bundled_scripts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -37,7 +43,7 @@ class Distribution(unittest.TestCase):
             project.mkdir()
             info = package.build(bundle)
             self.assertEqual(info, package.verify(bundle))
-            self.assertEqual(len(list(bundle.glob("*/SKILL.md"))), 13)
+            self.assertEqual(len(list(bundle.glob("*/SKILL.md"))), 11)
             self.assertIn('version: "' + info["version"] + '"', (bundle / "SKILL.md").read_text("utf-8"))
             for path in bundle.glob("*/SKILL.md"):
                 text = path.read_text("utf-8")

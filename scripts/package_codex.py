@@ -44,6 +44,7 @@ def adapter(name, text):
 def router(release, commit):
     body = (ROOT / "AGENTS.md").read_text("utf-8")
     body = body.replace(".agents/skills/<name>/SKILL.md", "<name>/SKILL.md")
+    body = body.replace("](skills/", "](.source/skills/")  # the pages it links, as adapter does for the entry points
     body = re.sub(r"\| vafer:([\w-]+) \|", r"| [$vafer:\1](\1/SKILL.md) |", body)
     return f"""---
 name: vafer

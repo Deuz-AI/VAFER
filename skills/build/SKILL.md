@@ -10,14 +10,14 @@ metadata:
 
 # VAFER Build
 
-The user gets a branch with one tested commit per task and `card.md`, the evidence for each requirement. A script tests each task with and without its change. Follow vafer:workspace. Announce a short goal in the user's language.
+The user gets a branch with one tested commit per task and `card.md`, the evidence for each requirement. A script tests each task with and without its change. Work in the current checkout, as `references/workspace.md` describes. Announce the goal in the user's language.
 
 ## Before building
 
 1. The plan follows `references/plan-format.md`. Without one, use `vafer:plan` first.
 2. Save it as `plan.md` in the run folder `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/`, which the script keeps out of git.
 3. Lint it: `python "<this skill's folder>/scripts/vafer_build.py" lint "<run>/plan.md"`. Resolve flags and reconfirm material changes. The commands below belong to the same script. Use absolute paths with forward slashes, and `py -3` when `python` is missing.
-4. On a dirty working tree, ask the user to commit or stash.
+4. On a dirty tree, ask the user to commit or stash.
 5. Show the tasks, `est_agents`, `est_minutes` and `mode` once. A workflow adds one agent for each task that needs a second attempt and two when the review finds something to fix, a session only the second reviewer. Approval of the presented plan includes launch and cost. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes.
 
 `mode` is `session` for up to three tasks and `workflow` for more. Without the `Workflow` tool, build a plan of any size in this session, with one reviewer plus one for each high-risk task.
@@ -31,7 +31,7 @@ The user gets a branch with one tested commit per task and `card.md`, the eviden
 5. If `to_fix` is above 0, follow `brief "<run>" fix` yourself, once. After exit 0 a new subagent follows the review brief.
 6. Finish with `status "<run>"`.
 
-Give a subagent the full command and have it follow the printed brief. Ask for `effort: "high"` where the tool takes it; otherwise it inherits this session's effort. Without a subagent tool, review the branch yourself and say openly that the session reviewed its own work. The build then stops after a high-risk task.
+Give a subagent the full command and have it follow the printed brief. Ask for `effort: "high"` where the tool takes it; otherwise it inherits this session's effort. Without a subagent tool, review the branch yourself and say that the session reviewed its own work. The build then stops after a high-risk task.
 
 ## As a workflow
 
@@ -55,7 +55,7 @@ Pass `args` as an object and note the run id. Leave the repository alone until t
 
 Run `status "<run>"`, the `vafer:verify` checks, also after a partial result. Read the JSON on exit 1 too. Only a fresh `PASS` permits delivery; otherwise name the next check.
 
-Show `<run>/card.md`, translated if wanted. It is also the text for a pull request. Add rulings, parked tasks and stray files. Close with vafer:finish. Do not push or merge without permission.
+Show `<run>/card.md`, translated if wanted. It also serves as pull request text. Add rulings, parked tasks and stray files. Close with vafer:finish. Never push or merge without permission.
 
 ## Resume
 

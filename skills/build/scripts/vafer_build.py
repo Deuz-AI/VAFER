@@ -12,7 +12,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       to build, as {id, title, files, needs, risk, effort}; mode belongs to the whole plan. held: the files of parked
       tasks, which no other task may touch.
       Refuses a git without a known author and a dirty tree, creates vafer-build/<run name> when on main or master,
-      records the base and resumes from <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
+      records the base and, as from, the branch it left (null when the run stays on an existing branch), and resumes from
+      <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
       the next task to build, and names them in unfinished. --python is the launcher in the commands that a brief
       prints; a resume keeps it.
   brief <run> implement|check|review|fix [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
@@ -42,7 +43,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       uncommitted}, proof}. proof: {proven: [ids], weak: {id: reason}, exempt: {id: reason}, unrecorded: [ids]}.
       Writes diff.patch and stat.txt for base..HEAD and runs the Suite line; exit 2 on an empty
       range or a HEAD that does not descend from base. A failed suite still exits 0; status reports it.
-  doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory. Like status they report files an
+  doctor <run> / finish <run>  -> read-only inventory of files, worktrees and events. branch is the one checked
+      out now, run_branch that of the run and from the one start left, null when unknown. Like status they report files an
       interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
       declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, card}; to_fix: findings of severity high or
@@ -105,6 +107,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     if unfinished and not (old and (task := next_task(old, task_groups(run, old))) and set(unfinished) <= set(task["files"])):
         raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(unfinished[:10]))
     branch, created = branch_of(repo), False
+    left_branch = (old or {}).get("from")
     if old:
         if Path(old["repo"]).resolve() != repo or old.get("fingerprint") != result["fingerprint"]:
             raise Refuse("repository, plan or spec changed or unverified, start a new run")
@@ -121,7 +124,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
             if git_run(repo, "rev-parse", "--verify", "-q", f"refs/heads/{new}").returncode == 0:
                 raise Refuse(f"branch {new} already exists; pick another run folder name")
             git(repo, "switch", "-q", "-c", new)
-            branch, created = new, True
+            left_branch, branch, created = branch, new, True
     created_run = not run.exists()
     prepare_output(run, tasks=result["tasks"])
     manifest = read_record(SCRIPTS.parents[2] / ".claude-plugin/plugin.json")
@@ -129,7 +132,7 @@ def cmd_start(run: Path, plan: Path, repo: Path, python=None):
     if " " in python and Path(python).is_file():
         python = f'"{python}"'  # a path, not a launcher with an option such as py -3
     state = {"version": manifest.get("version", "unknown"),
-             "repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "base": base, "goal": result["goal"],
+             "repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "from": left_branch, "base": base, "goal": result["goal"],
              "python": python or (old or {}).get("python") or "python",
              **{k: result[k] for k in ("spec", "criteria", "fingerprint", "suite", "tasks")}}
     groups = task_groups(run, state)

@@ -146,7 +146,7 @@ class CommandTest(unittest.TestCase):
 
     def test_the_other_skills_show_real_commands(self):
         for name, wanted in (("plan", {"lint"}), ("verify", {"status", ("brief", "review")}),
-                             ("review", {("brief", "check"), ("brief", "review")})):
+                             ("review", {("brief", "check"), ("brief", "review")}), ("finish", {"finish", "status"})):
             self.assertLessEqual(wanted, self.shown(read(ROOT / f"skills/{name}/SKILL.md"), short=False), name)
         for path in sorted((ROOT / ".agents/skills").glob("*/SKILL.md")):
             self.shown(read(path), short=False)
@@ -216,7 +216,7 @@ class TwoWaysTest(unittest.TestCase):
         gone = re.compile(r"\bwaves?\b|--width|parallel (?:tasks|implementers)|build at once", re.I)
         double = re.compile(r"\b(?:2|two)(?: agents?)?(?: per |/)task|one gate per task", re.I)
         folders = [ROOT / "hooks", *(ROOT / top / name for top in ("skills", ".agents/skills")
-                                     for name in ("build", "plan", "design", "debug", "verify", "review", "workspace", "doctor", "finish"))]
+                                     for name in ("build", "plan", "design", "debug", "verify", "review", "finish"))]
         files = [path for folder in folders if folder.is_dir() for path in folder.rglob("*") if path.suffix in (".md", ".js", ".py", ".yaml")]
         self.assertIn(SKILL, files)
         for path in files:

@@ -1,4 +1,4 @@
 interface:
   display_name: "VAFER · İş Kapanışı"
-  short_description: "Kalan işleri ve korunacak dosyaları listele"
-  default_prompt: "$vafer:finish İşi kapatmadan önce kalan dosyaları ve dalları listele."
+  short_description: "Kalanları göster, birleştir ya da PR aç"
+  default_prompt: "$vafer:finish Bu dalda işim bitti, kalanları göster ve seçenekleri sun."

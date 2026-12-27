@@ -7,7 +7,7 @@
 
 **VAFER 0.9.0** · Claude Code · Codex preview
 
-[Install](#install) · [Thirteen skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
+[Install](#install) · [Eleven skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
 
 </div>
 
@@ -44,7 +44,7 @@ For a local copy, use `/plugin marketplace add <path to the clone>` for the firs
 
 ### Try this checkout in Codex
 
-Open the VAFER repository in Codex. All thirteen [project skills](.agents/skills/) use the instructions and scripts in this checkout. Start a new session to pick up changes to [AGENTS.md](AGENTS.md). Ask in your own words or select a skill with `$`.
+Open the VAFER repository in Codex. All eleven [project skills](.agents/skills/) use the instructions and scripts in this checkout. Start a new session to pick up changes to [AGENTS.md](AGENTS.md). Ask in your own words or select a skill with `$`.
 
 ```text
 $vafer:plan Plan a Markdown export for verify.json. Stop before coding.
@@ -53,7 +53,7 @@ $vafer:verify Run the plan parser tests and report the scope.
 
 **Codex is a local preview.** Build runs one task at a time and makes local commits on a clean Git tree. Design, Plan, Debug and Verify run in the session. Deep Research uses Research's Deep mode. Brainstorm can run sequentially. Eval can prepare and score experiments. Live comparisons need isolated workers.
 
-To use all thirteen skills in other projects, build a portable package from this checkout. Choose a new destination. Existing folders are never overwritten.
+To use all eleven skills in other projects, build a portable package from this checkout. Choose a new destination. Existing folders are never overwritten.
 
 ```sh
 python scripts/package_codex.py .vafer/codex-package
@@ -82,10 +82,8 @@ Use `/vafer:…` in Claude Code or `$vafer:…` in this Codex checkout. Pick any
 | [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a tested commit for each task and a card with the evidence. Up to three tasks are built in your session, larger plans by a workflow. |
 | [`vafer:debug`](skills/debug/SKILL.md) | `/vafer:debug <failure>` | Evidence for the cause. Ask for a fix to include a regression test and a correction. |
 | [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with logs or a delivery check for a Build run. |
-| [`vafer:workspace`](skills/workspace/SKILL.md) | `/vafer:workspace <project>` | Choose a working directory. |
 | [`vafer:review`](skills/review/SKILL.md) | `/vafer:review <run>` | Review a change. |
-| [`vafer:doctor`](skills/doctor/SKILL.md) | `/vafer:doctor <run>` | Explain a run. |
-| [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | Close out a run. |
+| [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | What is left and what VAFER did. After PASS, the choice to merge, open a pull request or keep the branch. |
 | [`vafer:eval`](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | A controlled comparison of prompt versions on frozen inputs, with an estimate before launch. |
 
 <details>
@@ -103,10 +101,8 @@ The parallel workflows and their cache run in Claude Code. See the [Codex previe
 | vafer:build | Git, Python 3, clean working tree. Workflow for four or more tasks, otherwise the session builds them | Git, Python 3, clean working tree. The session builds every plan |
 | vafer:debug | Project and shell | Project and shell |
 | vafer:verify | Python 3, shell, project tests and Git for Build | Same |
-| vafer:workspace | Project files and Git | Project files and Git |
 | vafer:review | Project files and Git | Project files and Git |
-| vafer:doctor | Project files and Git | Project files and Git |
-| vafer:finish | Project files and Git | Project files and Git |
+| vafer:finish | Git, and Python 3 for a recorded run. A remote and `gh` to open a pull request | Same |
 | vafer:eval | Workflow and Python 3 | Python 3, isolated workers for live comparisons |
 
 Claude Code needs WebSearch and WebFetch access for research. Its startup hook runs a single `cat` command in bash, sh or PowerShell. Removing `hooks/hooks.json` from the installed plugin disables automatic routing through that hook. Slash commands still work.
@@ -192,7 +188,7 @@ Use `.vafer/build/<run>` for Build. Standalone verification uses `.vafer/build/<
 
 Set `Risk: high` for sensitive tasks independently of effort. Run the gate, which logs how the test fails without the change, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
 
-`doctor` and `finish` inspect the current run without deleting files. They report Git state and recorded VAFER actions. Historical activity outside VAFER may be unknown. For an external research report, `build --share` writes a separate copy with local source paths withheld. Check the text for private data before sharing.
+vafer:finish closes a run and explains it. It first shows the state of the run, with uncommitted files, other worktrees and the recorded VAFER actions. After PASS you choose to merge into the branch the run left, open a pull request with the card as its text, or keep the branch. It deletes nothing on its own, and the run branch stays after a merge. The rules on folders are in [Where VAFER works](skills/build/references/workspace.md). Historical activity outside VAFER may be unknown. For an external research report, `build --share` writes a separate copy with local source paths withheld. Check the text for private data before sharing.
 
 ### Upgrading from 0.7
 
@@ -201,7 +197,7 @@ Old plans without numbered acceptance criteria still work. A named spec must exi
 ## How they work
 
 <details>
-<summary><b>Inside the nine skills in Claude Code</b></summary>
+<summary><b>Inside the eleven skills in Claude Code</b></summary>
 
 ```text
 vafer:research        plan → researchers → settle conflicts → gap wave → one editor per section → script builds the report → check
@@ -210,10 +206,8 @@ vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator grou
 vafer:design          read the project → resolve choices → write a spec and acceptance criteria
 vafer:plan            read the code → map the files → cut the tasks → lint → one fresh reader → you approve
 vafer:build           start → one task at a time: test first, code, gate commits → second reader for high risk → review the branch → fix once → verify
-vafer:workspace       locate checkout → check ownership and pending work → confirm scope
 vafer:review          read commit → inspect assertions and evidence → report findings
-vafer:doctor          read the run events and Git state → explain what happened
-vafer:finish          inventory remaining files and worktrees → keep pending work
+vafer:finish          show what is left and what happened → after PASS ask once: merge, pull request or keep
 vafer:debug           reproduce → test a hypothesis → regression test and fix when requested → verify
 vafer:verify          check Build evidence or run scoped tests → write verify.json
 vafer:eval            prep the cells → one agent per cell, all at once → blind judges in both orders → script scores → verdict
@@ -348,7 +342,7 @@ The times and the vafer:eval agent counts are estimates for the current versions
 | `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
 | `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
 | `gate <run> --fix` | Tests and commits the one correction after a review with open points, as `R1`. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. A failed correction moves to `logs/R1-parked.patch`. |
-| `doctor <run>` or `finish <run>` | Inspect branch, worktrees, ignored directories, active changes and recorded events. All files stay in place. |
+| `doctor <run>` or `finish <run>` | Two names for one inventory: the current branch, `run_branch`, `from` (the branch the run left), worktrees, ignored directories, active changes and recorded events. All files stay in place. |
 | `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt. Each new package requires a fresh review of its HEAD. |
 | `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `patches` names the saved edits of parked tasks and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
@@ -371,19 +365,20 @@ The scripts need only Python's standard library. pypdf is used for PDFs when it 
 
 ```text
 AGENTS.md                Codex routing guidance
-.agents/skills/          thirteen Codex entry points
+.agents/skills/          eleven Codex entry points
 .claude-plugin/          plugin.json · marketplace.json
 hooks/                   hooks.json · routing.md, the note the SessionStart hook prints
 skills/
-  workspace/ · review/ · doctor/ · finish/    project boundaries, task checks and run inspection
   research/              SKILL.md · references/ · scripts/vafer_check.py · scripts/vafer_assemble.py
   deep-research/         SKILL.md · workflows/deep-research.js
   brainstorm/            SKILL.md · workflows/brainstorm.js
   design/                SKILL.md · references/spec.md
   plan/                  SKILL.md · references/example.md
-  build/                 SKILL.md · references/plan-format.md · briefs/ · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py · scripts/vafer_proof.py · scripts/vafer_card.py
+  build/                 SKILL.md · references/plan-format.md · references/workspace.md · briefs/ · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py · scripts/vafer_proof.py · scripts/vafer_card.py
   debug/                 SKILL.md
   verify/                SKILL.md · scripts/vafer_verify.py
+  review/                SKILL.md
+  finish/                SKILL.md
   eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py
 tests/                   python -m unittest discover -s tests
 docs/research/           the research behind the design
@@ -402,5 +397,5 @@ VAFER is released by Deuz-AI under the [MIT License](LICENSE).
 <br>
 
 <div align="center">
-<sub>vafer 0.9.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.1.0 · plan 0.3.0 · build 0.3.0 · debug 0.1.0 · verify 0.2.0 · eval 0.3.2 · workspace 0.1.0 · review 0.1.0 · doctor 0.1.0 · finish 0.1.0</sub>
+<sub>vafer 0.9.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.1.0 · plan 0.3.0 · build 0.3.0 · debug 0.1.0 · verify 0.2.0 · eval 0.3.2 · review 0.1.0 · finish 0.2.0</sub>
 </div>

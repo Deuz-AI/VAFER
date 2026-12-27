@@ -10,7 +10,7 @@ metadata:
 
 # VAFER Verify
 
-Use vafer:workspace. Store standalone output in a dedicated project-local `.vafer/build/<run>/<scope>` folder. For Cargo count all targets together. Ignored-only and filtered-out runs cannot pass. Report what the evidence establishes. Never edit source or tests while verifying. Only execute trusted commands appropriate for the request.
+Work in the current checkout, as `../build/references/workspace.md` describes. Store standalone output in a dedicated project-local `.vafer/build/<run>/<scope>` folder. For Cargo count all targets together. Ignored-only and filtered-out runs cannot pass. Report what the evidence establishes. Never edit source or tests while verifying. Only execute trusted commands appropriate for the request.
 
 ## A VAFER Build
 

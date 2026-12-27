@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SKILL_NAMES = ("research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval", "review", "finish")
 
 
 class Release(unittest.TestCase):
@@ -14,7 +15,7 @@ class Release(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(manifest["version"], market["plugins"][0]["version"])
         self.assertIn("**VAFER " + manifest["version"] + "**", readme)
-        for skill in ("workspace", "doctor", "review", "finish"):
+        for skill in SKILL_NAMES:
             for path in ("AGENTS.md", "hooks/routing.md", "README.md"):
                 self.assertIn("vafer:" + skill, (ROOT / path).read_text(encoding="utf-8"))
             self.assertTrue((ROOT / f"skills/{skill}/SKILL.md").is_file())
@@ -30,7 +31,7 @@ class Release(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         for name in ("build", "eval", "deep-research", "brainstorm"):
             self.assertIn("language", (ROOT / f"skills/{name}/SKILL.md").read_text(encoding="utf-8"))
-        for path in ("AGENTS.md", "hooks/routing.md", "skills/workspace/SKILL.md"):
+        for path in ("AGENTS.md", "hooks/routing.md", "skills/build/references/workspace.md"):
             text = (ROOT / path).read_text(encoding="utf-8").lower()
             self.assertIn("sibling", text)
             self.assertIn("worktree", text)

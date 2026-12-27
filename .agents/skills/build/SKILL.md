@@ -7,7 +7,7 @@ description: Execute an approved VAFER coding plan with per-task tests and local
 
 Codex builds a plan of any size in the session, one task at a time. The user gets a branch with one tested commit per task and `card.md`, the evidence for each requirement. It takes one reviewer, plus one for each high-risk task, whatever `mode` and `est_agents` say. `est_minutes` applies. Leave the Workflow launch out and do not run the workflow JavaScript in Node.
 
-Start with [$vafer:workspace](../workspace/SKILL.md). Introduce the goal and each task in the user's language, e.g. `Plandan Teslime · CSV dışa aktarımı` and `T1 · Başlık satırını doğrula`.
+Work in the current checkout, as [Where VAFER works](../../../skills/build/references/workspace.md) describes. Introduce the goal and each task in the user's language, e.g. `Plandan Teslime · CSV dışa aktarımı` and `T1 · Başlık satırını doğrula`.
 
 1. For an undecided or unapproved multi-step change use [$vafer:plan](../plan/SKILL.md). For an approved plan, inspect the test commands and explain that Build makes local commits. Preserve unrelated work and respect permissions. On a dirty tree stop before editing, report the obstruction and leave existing changes alone.
 2. Use the absolute [Build script](../../../skills/build/scripts/vafer_build.py) with Python for every command. Run `lint "<run>/plan.md"`, then `start "<run>" "<run>/plan.md" "<repo>"`. A refused command stops the run. If it is already verified, refresh the status and finish.

@@ -158,6 +158,7 @@ def inspect_run(run):
             malformed += 1
     status = look("status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal").split("\0")
     return 0, dict(ok=True, workspace="in-place", branch=look("branch", "--show-current").strip(),
+                   **{"from": state.get("from")}, run_branch=state.get("branch"),
                    path=str(run.resolve()), base=state.get("base"), head=look("rev-parse", "HEAD").strip(),
                    dirty=[x[3:] for x in status if x and not x.startswith("!!")],
                    ignored=[x[3:] for x in status if x.startswith("!!")],

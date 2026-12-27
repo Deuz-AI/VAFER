@@ -11,10 +11,8 @@ VAFER: use the matching Skill tool.
 | Diagnose a failure or fix a bug | vafer:debug | session |
 | Check changes or test results | vafer:verify | session |
 | Compare prompt versions | vafer:eval | 15-33 agents |
-| Choose a working directory | vafer:workspace | session |
 | Review a change | vafer:review | session |
-| Explain a run | vafer:doctor | session |
-| Close out a run | vafer:finish | session |
+| Merge, open a pull request, see what is left or explain a run | vafer:finish | session |
 
 Localize progress names. Work in place. No sibling folder or extra worktree unless requested. One writer per checkout.
 

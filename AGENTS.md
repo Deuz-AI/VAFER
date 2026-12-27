@@ -15,11 +15,9 @@ Read the matching `.agents/skills/<name>/SKILL.md` and follow its links to the s
 | Diagnose or fix a failure | vafer:debug |
 | Run tests or check delivery evidence | vafer:verify |
 | Compare prompt versions experimentally | vafer:eval |
-| Choose a working directory | vafer:workspace |
 | Review a change | vafer:review |
-| Explain a run | vafer:doctor |
-| Close out a run | vafer:finish |
+| Merge, open a pull request, see what is left or explain a run | vafer:finish |
 
-Work in the current checkout. No sibling directory, clone or extra worktree unless explicitly requested. Follow vafer:workspace before writes. Keep one writer per checkout. Independent reads can run in parallel. Leave user files and local settings in place. For multi-step work introduce the workflow in the user's language with a short goal, then use descriptive task names. Example in Turkish: `Plandan Teslime · CSV dışa aktarımı`, then `T1 · Başlık satırını doğrula`. Preserve command names.
+Work in the current checkout. No sibling directory, clone or extra worktree unless explicitly requested. Follow [the workspace rules](skills/build/references/workspace.md) before writes. Keep one writer per checkout. Independent reads can run in parallel. Leave user files and local settings in place. For multi-step work introduce the workflow in the user's language with a short goal, then use descriptive task names. Example in Turkish: `Plandan Teslime · CSV dışa aktarımı`, then `T1 · Başlık satırını doğrula`. Preserve command names.
 
 Keep simple, clear edits direct. For multi-step implementation, resolve open design choices, present the plan for one approval, then build and verify. Honor an existing explicit approval. Stop at the requested stage for design, planning or diagnosis alone. Mentioning VAFER by itself grants no approval to build or launch costly runs.

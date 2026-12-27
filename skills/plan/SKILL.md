@@ -21,7 +21,7 @@ Write a runnable plan in this session. Each implementer sees only the goal, spec
 
 ## Cut the tasks
 
-Follow vafer:workspace. Plan in place, with no sibling directory. Map file ownership. The format allows 12 tasks. Build makes them one at a time, in plan order. Use action-oriented task titles in the user's language.
+Work in the current checkout, as `../build/references/workspace.md` describes. Map file ownership. The format allows 12 tasks. Build makes them one at a time, in plan order. Use action-oriented task titles in the user's language.
 
 Each block follows `../build/references/plan-format.md`:
 
