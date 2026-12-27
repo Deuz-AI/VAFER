@@ -1,12 +1,13 @@
 // Runs skills/build/workflows/build.js offline and plays its agents.
 // Usage: node build_harness.js <script> <scenario json>; prints {result, calls, logs} as JSON.
-// Labels in a scenario: start, impl:T1, fix:T1 (second attempt), record:T1 (the runner that settles an attempt),
+// Labels in a scenario: start, impl:T1, fix:T1 (second attempt), redo:T1 (an attempt after its review rejected T1), record:T1 (the runner that settles an attempt),
 // check:T1, review, correct (the one fix of its findings), record:R1, recheck (the review of that fix).
 //   fail: [label]        the agent dies; in integration mode after the command it was told to run
 //   none: [label]        an implementer that ends without running the gate
+//   rejects: {T1: 1}     the first reviews of T1, one or more, say met false
 // Without edits every answer is made up:
 //   start                what the start runner returns; null makes the runner fail
-//   gateFails: {T1: 2}   T1 fails its first two gates; R1 is the correction.   refused: {label: message}   a command exited 2
+//   gateFails: {T1: 2}   T1 fails its first two gates; R1 is the correction.   redoFails: the same after a rejection.   refused: {label: message}   a command exited 2
 //   recorded: [T1]       the ledger holds a pass for T1 when the runner asks.   recordError: message
 //   recordStray: [file]  changes that the script names when the runner asks
 //   stray, review, recheck   fields for the answers of implementers and of the two reviewers
@@ -23,9 +24,17 @@ const source = fs.readFileSync(process.argv[2], 'utf8').replace('export const me
 const calls = []
 const logs = []
 const fails = { ...(scenario.gateFails || {}) }
+const redoFails = { ...(scenario.redoFails || {}) }
+const checks = {}
 const attempts = {}
 const listed = (key, label) => (scenario[key] || []).includes(label)
-const ROLE = { impl: 'implement', fix: 'implement', check: 'check', review: 'review', correct: 'fix', recheck: 'review' }
+const ROLE = { impl: 'implement', fix: 'implement', redo: 'implement', check: 'check', review: 'review', correct: 'fix', recheck: 'review' }
+
+// What this review of a task has against it, or '' when it accepts it.
+function objection(who) {
+  checks[who] = (checks[who] || 0) + 1
+  return checks[who] <= ((scenario.rejects || {})[who] || 0) ? `${who} lacks point ${checks[who]}` : ''
+}
 
 // The first line of a prompt or brief that calls this command of the script, without the launcher.
 function commandIn(text, command) {
@@ -60,13 +69,15 @@ function integrationStep(kind, who, prompt, call) {
   const error = brief.json && brief.json.error
   call.brief = brief.text
   if (kind === 'check') {
-    if (error) return { met: false, reason: error }
+    if (error) return { met: false, error }
+    const against = objection(who)
     const found = (re) => brief.text.match(re)[1]
     const red = fs.readFileSync(found(/without the change: (.+-removed\.log)$/m), 'utf8').trim().split('\n').pop()
-    const review = { task: who, commit: found(/^Commit: (\w+)$/m), independent: true, reviewer: 'fixture', met: true,
-      red, evidence: 'checked fixture assertions' }
+    const review = { task: who, commit: found(/^Commit: (\w+)$/m), independent: true, reviewer: 'fixture', met: !against,
+      red, evidence: against || 'checked fixture assertions' }
     fs.writeFileSync(found(/^- Write (.+-review\.json) /m), JSON.stringify(review))
-    return { met: !follow(brief.text, 'status').json.pending_reviews.includes(who) }
+    const { pending_reviews: open } = follow(brief.text, 'status').json
+    return against ? { met: false, reason: against } : { met: !open.includes(who) }
   }
   if (kind === 'review' || kind === 'recheck') {
     const nothing = { suite_exit: null, suite_last_line: '', findings: 0, declined: 0, verdict: 'INCOMPLETE', to_fix: 0 }
@@ -114,6 +125,7 @@ async function agent(prompt, opts = {}) {
   const [first, action] = display.split(' · ')
   if (!PHASES[opts.phase]) throw new Error('unexpected phase ' + opts.phase)
   let kind = /^(Record the result|Sonucu)/.test(action || '') ? 'record' : PHASES[opts.phase]
+  if (kind === 'fix' && /^(Answer|İncelemeye)/.test(action)) kind = 'redo'
   if (kind === 'correct' && /^(Record|Düzeltmenin)/.test(display)) kind = 'record'
   if (kind === 'correct' && /^(Review|Düzeltmeyi)/.test(display)) kind = 'recheck'
   const who = action ? first : opts.phase === 'Fix review findings' && kind !== 'recheck' ? 'R1' : ''
@@ -124,7 +136,12 @@ async function agent(prompt, opts = {}) {
   if (ROLE[kind]) briefCommand(kind, who, prompt)
   if (listed('fail', label)) throw new Error('stub failure')
   if (kind === 'start') return scenario.start
-  if (kind === 'check') return { met: true }
+  const refusal = (scenario.refused || {})[label]
+  if (kind === 'check') {
+    if (refusal) return { met: false, error: refusal }
+    const against = objection(who)
+    return { met: !against, reason: against }
+  }
   if (kind === 'review' || kind === 'recheck') {
     return { package_error: '', suite_exit: 0, suite_last_line: 'OK', findings: 1, declined: 0, verdict: 'PASS', to_fix: 0, ...scenario[kind] }
   }
@@ -136,11 +153,11 @@ async function agent(prompt, opts = {}) {
     return { ok: pass, results: [{ task, status: pass ? 'pass' : 'fail', reason: pass ? '' : 'implementer blocked' }], stray: scenario.recordStray || [] }
   }
   const rulings = [`${label} decided X because Y; cost if wrong Z`]
-  const refusal = (scenario.refused || {})[label]
   if (refusal) return { gate: 'refused', reason: refusal, stray: [], rulings }
   if (listed('none', label)) return { gate: 'none', reason: 'ran out of ideas', stray: [], rulings }
-  const failed = (fails[who] || 0) > 0
-  if (failed) fails[who] -= 1
+  const left = kind === 'redo' ? redoFails : fails
+  const failed = (left[who] || 0) > 0
+  if (failed) left[who] -= 1
   return { gate: failed ? 'fail' : 'pass', reason: failed ? 'exit 1' : '', stray: scenario.stray || [], rulings }
 }
 const parallel = (thunks) => Promise.all(thunks.map((t) => t().catch(() => null)))

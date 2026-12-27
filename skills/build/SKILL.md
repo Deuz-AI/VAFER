@@ -18,24 +18,24 @@ The user gets a branch with one tested commit per task and `card.md`, the eviden
 2. Save it as `plan.md` in the run folder `<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/`, which the script keeps out of git.
 3. Lint it: `python "<this skill's folder>/scripts/vafer_build.py" lint "<run>/plan.md"`. Resolve flags and reconfirm material changes. The commands below belong to the same script. Use absolute paths with forward slashes, and `py -3` when `python` is missing.
 4. On a dirty tree, ask the user to commit or stash.
-5. Show the tasks, `est_agents`, `est_minutes` and `mode` once. A workflow adds one agent for each task that needs a second attempt and up to three when the review finds something to fix, a session only the second reviewer. Approval of the presented plan includes launch and cost. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes.
+5. Show the tasks, `est_agents`, `est_minutes` and `mode` once. A workflow adds one agent for each second attempt, two for a rejected high-risk task and up to three for findings to fix; a session only the new reviewers. Approval of the presented plan includes launch and cost. Launch at once after `/vafer:build` or a request this size; otherwise wait for a yes.
 
 `mode` is `session` for up to three tasks and `workflow` for more. Without the `Workflow` tool, build a plan of any size in this session, with one reviewer plus one for each high-risk task.
 
 ## In this session
 
 1. `start "<run>" "<run>/plan.md" "<repo>"`, with `--python "py -3"` if you use that. Exit 2 means stop and report. Tasks in `pending_reviews` get step 3 first.
-2. For each printed task, in order, follow `brief "<run>" implement --task T1` yourself, gate included. After exit 1 ask for the brief again and use the second attempt. A second failure parks the task. Skip tasks that need it or its files.
-3. After each high-risk task, one fresh subagent follows `brief "<run>" check --task T1`. Go on only when it reports met true.
+2. For each printed task, in order, follow `brief "<run>" implement --task T1` yourself, gate included. After exit 1 follow the brief again as the second attempt. A second failure parks the task. Skip tasks that need it or its files.
+3. After each high-risk task, one fresh subagent follows `brief "<run>" check --task T1`. When it reports met false, follow `brief "<run>" implement --task T1` again, which names what is missing, and ask a new subagent for the check. After a second met false stop and show both reviews.
 4. When no task is left, one fresh subagent follows `brief "<run>" review`.
 5. If `to_fix` is above 0, follow `brief "<run>" fix` yourself. The correction has two attempts too, and the brief says how to give it up. After exit 0 a new subagent follows the review brief.
 6. Finish with `status "<run>"`.
 
-Give a subagent the full command and have it follow the printed brief. Ask for `effort: "high"` where the tool takes it; otherwise it inherits this session's effort. Without a subagent tool, review the branch yourself and say that the session reviewed its own work. The build then stops after a high-risk task.
+Give a subagent the full command and have it follow the printed brief, with `effort: "high"` where the tool takes it. Without a subagent tool, review the branch yourself and say that the session reviewed its own work. The build then stops after a high-risk task.
 
 ## As a workflow
 
-One agent per task follows the same brief, one after the other. Fresh agents make a second attempt at a task, review and fix.
+One agent per task follows the same brief, in order. Fresh agents make second attempts, review and fix.
 
 ```
 Workflow({
@@ -55,8 +55,8 @@ Pass `args` as an object and note the run id. Leave the repository alone until t
 
 Run `status "<run>"`, the `vafer:verify` checks, also after a partial result. Read the JSON on exit 1 too. Only a fresh `PASS` permits delivery; otherwise name the next check.
 
-Show `<run>/card.md`, translated if wanted. It also serves as pull request text. Add rulings, parked tasks and stray files. Close with vafer:finish. Never push or merge without permission.
+Show `<run>/card.md`, translated if wanted, also as pull request text. Add rulings, parked tasks and stray files. Close with vafer:finish. Never push or merge without permission.
 
 ## Resume
 
-Pass `resumeFromRunId` next to `scriptPath` with unchanged inputs. Without the id, or in a session, begin again with the same run folder. `start` skips finished tasks and accepts unfinished edits of the next one. Tell the user about them and leave them alone. For an unfinished correction it refuses and names the brief that goes on with it. Changed inputs or another try at parked work need a new run folder.
+Pass `resumeFromRunId` next to `scriptPath` with unchanged inputs. Without the id, or in a session, begin again with the same run folder. `start` skips finished tasks and accepts unfinished edits of the next one. Tell the user about them and leave them alone. For an unfinished correction it names the brief that continues it. Changed inputs or another try at parked work need a new run folder.

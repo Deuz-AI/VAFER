@@ -56,7 +56,8 @@ def render(state, report, texts, review, history, testable) -> str:
     proven = sum(t["id"] in proof["proven"] for t in tasks)
 
     def line(requirement, ids, verdict):
-        shown = {tid: without_change(proof, tid) for tid in ids}
+        shown = {tid: "its review rejected the first version" if tid in report.get("rejected", {}) and tid not in report["done"]
+                 else without_change(proof, tid) for tid in ids}
         same = len(set(shown.values())) == 1
         return row(requirement, ", ".join(names[tid] for tid in ids),
                    shown[ids[0]] if same else ", ".join(f"{tid}: {what}" for tid, what in shown.items()),

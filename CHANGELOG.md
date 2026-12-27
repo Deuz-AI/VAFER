@@ -12,6 +12,7 @@ Build checks that every test really notices its change, and needs far fewer agen
 - **One card per run.** `status` writes `card.md` with every requirement, its task, commit, test evidence and review, and the open points below. You can use it as a pull request description.
 - **Fewer agents.** The agent that writes the code also runs the gate. Seven tasks take 9 agents instead of 16.
 - **Findings are fixed in the same run.** High and medium ones get one correction with a test, in at most two attempts, and a fresh reviewer reads it.
+- **A rejected task gets a second chance.** When the independent review of a high-risk task rejects it, the task is open again, once, with the reviewer's evidence in its instructions. The new version needs a new review. After a second rejection the run stays INCOMPLETE.
 - **Small plans need no workflow.** Up to three tasks are built in your session, with one fresh agent for the review. The same way is used when the Workflow tool is missing.
 - **A parked task no longer stops the others.** Only tasks that need it or share a file with it are left out. Its unfinished edits are saved as a patch in the run folder and its files return to the last commit.
 - **Your commit hooks can stay.** When a hook formats the files of a task, the gate tests the formatted files once more and keeps the commit. When your project wants a certain form of commit message, the agent uses it. When a hook refuses a commit, nothing stays staged.

@@ -10,9 +10,11 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       is build order; flags: [{kind, task, detail}]; mode: session for up to three tasks, workflow for more.
       est_agents: the review and one per high-risk task; in a workflow also the start and one per task.
   start <run> <plan.md> <repo> [--python python]  -> the lint fields plus {run, repo, branch, created_branch, base, done,
-      verified, parked, held, retrying, unfinished, pending_reviews}. tasks and the estimates cover only what is still
-      to build, as {id, title, files, needs, risk, effort}; mode belongs to the whole plan. held: the files of parked
-      tasks, which no other task may touch.
+      verified, parked, held, retrying, unfinished, pending_reviews, waiting, rejected}. tasks and the estimates cover
+      only what is still to build, as {id, title, files, needs, risk, effort}; mode belongs to the whole plan. held: the
+      files of parked tasks, which no other task may touch. waiting: the tasks of pending_reviews with the same fields.
+      rejected: the tasks that a review has sent back, which it can do once. One that has no new version yet is the
+      first of tasks.
       Refuses a git without a known author and a dirty tree, creates vafer-build/<run name> when on main or master,
       records the base and, as from, the branch it left (null when the run stays on an existing branch), and resumes from
       <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
@@ -21,7 +23,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       prints; a resume keeps it.
   brief <run> implement|check|review|fix [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
       It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
-      the shorter brief that judges it.
+      the shorter brief that judges it. When logs/<id>-review.json says met false for the first commit of a high-risk
+      task, the task is open again with two attempts: implement gives the reviewer's evidence, and no other task can be
+      built before. check then shows both commits. met true for the same commit, written later, closes the task.
   gate <run> --tasks T1 [--message "..."] [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
       -> {ok, results, passed, failed, stray, left, kept}. --blocked records a failed attempt without a test.
       A gate that had to wait for another one and finds a new entry for its task prints that entry and runs nothing.
@@ -32,7 +36,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       (logs/<id>-removed.log): a pass there is a fail here. If that run breaks before an assertion, one more keeps the
       Python files but empties the functions the task added or changed (logs/<id>-emptied.log).
       proof: {result: proven|weak|exempt|vacuous, reason, exit, seconds}.
-      results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?, final?}], tail
+      results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?, final?, rejected?}],
+      rejected being the {commit, evidence} of the review that sent the task back, tail
       being the last 30 log lines of a fail, and final true when no attempt can follow; exit 0 with no declared file
       changed is a fail. stray: undeclared changes, and after a final fail all that are left.
       left: new files that no task declares and that the test or a commit hook left behind, five of them and how many
@@ -65,7 +70,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       running that a gate, package or start is at work, and as interrupted what a killed one left behind: {marker, task,
       files, next}. start, gate and package put its files back and give a commit it made its ledger entry.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
-      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, kept, card}; to_fix: findings of severity high or
+      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, kept, rejected, card}; rejected:
+      {id: [{commit, evidence}]} of each high-risk task whose last version its review rejects; to_fix: findings of severity high or
       medium, criteria and tests judged met false and a failed suite, 0 once the correction was used or while a task
       is open; patches: {id: file} of the parked tasks and a failed correction;
       left: {id or suite: files that its commands left behind}; kept: as in gate, per id; unrecorded: commits since base that the gate did not
@@ -91,8 +97,8 @@ from vafer_gate import cmd_gate
 from vafer_lock import Refuse, alone
 from vafer_plan import criterion_texts, estimate, exempt_reason, items, lint_file, lint_text, read_text
 from vafer_proof import restore
-from vafer_run import (branch_of, checkout, command, current_inputs, is_ancestor, ledger, left_behind, load, next_task,
-                       patches, proofs, task_groups, unrecorded)
+from vafer_run import (branch_of, build_order, checkout, command, current_inputs, is_ancestor, ledger, left_behind, load,
+                       next_task, patches, proofs, rejections, standing, task_groups, unrecorded)
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
 from vafer_workspace import FIX, check_fresh_build, output_dir, prepare_output
 
@@ -176,12 +182,14 @@ def start(run, plan, repo, python):
     done, parked = groups["done"], groups["parked"]
     (run / "run.json").write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
     record(run, state, "resume" if old else "start", "ready", created=created_run)
-    pending = pending_reviews(run, state, ledger(run), done)
-    left = [{key: t[key] for key in ("id", "title", "files", "needs", "risk", "effort")}
-            for t in result["tasks"] if t["id"] not in done + parked]
+    history = ledger(run)
+    pending = pending_reviews(run, state, standing(state, history, done), done)
+    order = [{key: t[key] for key in ("id", "title", "files", "needs", "risk", "effort")} for t in build_order(state, groups)]
+    left = [t for t in order if t["id"] not in done + parked]
     verified = not left and not parked and cmd_status(run)[1]["ok"]
     return 0, {**result, "run": str(run), "repo": str(repo), "branch": branch, "created_branch": created,
                "base": base, "done": done, "verified": verified, "tasks": left, "pending_reviews": pending,
+               "waiting": [t for t in order if t["id"] in pending], "rejected": list(rejections(run, state, history)),
                "parked": parked, "held": [f for t in result["tasks"] if t["id"] in parked for f in t["files"]],
                "retrying": groups["failed"], "unfinished": unfinished,
                **estimate(left, result["mode"], len(pending), final=(left or done) and not verified)}
@@ -239,9 +247,17 @@ def cmd_status(run: Path):
     findings, dropped, declined = review_findings(review, repo, hunks(repo, state["base"]))
     proof = proofs(run, state, groups["done"], review if review.get("head") == head else None)
     verdict = assess_build(state, head, groups, current_inputs(state), suite, review, dropped, changed(repo), proof)
-    pending = pending_reviews(run, state, ledger(run), groups["done"])
-    if pending:
-        verdict["reasons"].append("independent task review required: " + ", ".join(pending))
+    history = ledger(run)
+    valid = standing(state, history, groups["done"])
+    pending = pending_reviews(run, state, valid, groups["done"])
+    rejected = {tid: said for tid, said in rejections(run, state, history).items()  # those that the present version answers are past
+                if tid not in groups["done"] or said[-1]["commit"] == valid[tid][-1]["commit"]}
+    if unread := [tid for tid in pending if tid not in rejected]:
+        verdict["reasons"].append("independent task review required: " + ", ".join(unread))
+    for tid, said in rejected.items():
+        verdict["reasons"].append((f"independent reviews reject both versions of {tid}, see logs/{tid}-review.json: " if len(said) > 1 else
+                                   f"the independent review rejects {tid}: ") + "; ".join(f"{x['commit'][:7]} {x['evidence']}" for x in said))
+    if pending or rejected:
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
     verdict["pending_reviews"] = pending
@@ -250,7 +266,6 @@ def cmd_status(run: Path):
         verdict["reasons"].append(trouble)
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
-    history = ledger(run)
     points = open_points(state, head, groups, history, suite, review, dropped)[0]
     fix, saved = history.get(FIX, [{}])[-1], list(groups["parked"])
     if fix.get("final") and fix.get("head") == head:  # the verdict stays, for the commit is the same
@@ -269,14 +284,14 @@ def cmd_status(run: Path):
     line += (f", {len(ac['met'])}/{ac['total']} criteria, {sum(tid != FIX for tid in proof['proven'])}/{len(testable)} tests proven"
              f", {verdict['result']}")
     left = left_behind({**history, "suite": [suite]})
-    report = {**verdict, "line": line, "to_fix": len(points), "proof": proof, **groups, "patches": patches(run, state, saved),
+    report = {**verdict, "line": line, "to_fix": len(points), "proof": proof, **groups, "rejected": rejected, "patches": patches(run, state, saved),
         "unrecorded": unrecorded(state, history), "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
         "declined": declined, "running": busy, "interrupted": cut, "left": {tid: few(names) for tid, names in left.items()},
         "kept": left_behind(history, "kept"), "card": str(run / "card.md")}
     prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the card yet
     texts = criterion_texts(read_text(state["spec"]) if Path(state.get("spec") or "").is_file() else "")
-    card = render(state, report, texts, review, history, len(testable))
+    card = render(state, report, texts, review, valid, len(testable))
     (run / "card.md").write_text(card, encoding="utf-8", newline="\n")
     return save_report(run, report)
 

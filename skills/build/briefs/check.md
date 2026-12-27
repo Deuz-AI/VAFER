@@ -8,6 +8,7 @@ Commit: {{commit}}
 Spec: {{spec}}
 The task has to satisfy:{{criteria}}
 Declared files: {{files}}
+This is the second version. `git show {{first}}` prints the first one, which {{commit}} corrects. Judge both together as the task. The first review found: {{found}}
 Test log: {{log}}
 Log of the same test without the change: {{removed}}
 Log of the same test with the new functions emptied: {{emptied}}
@@ -30,4 +31,4 @@ Built without a run without the change, because: {{exempt}}
 
     {{status}}
 
-Report met true only when {{id}} is no longer listed there.
+Report met false when you wrote that, with the evidence as the reason. Report met true only when {{id}} is no longer listed there.

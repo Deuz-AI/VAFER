@@ -70,27 +70,41 @@ def has_text(path):
         return False
 
 
+def task_review(run, tid, commit) -> dict:
+    """What an independent reader wrote about this commit of a task, or {} when there is no such record."""
+    try:
+        review = json.loads((run / f"logs/{tid}-review.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    if not (isinstance(review, dict) and review.get("task") == tid and review.get("commit") == commit
+            and review.get("independent") is True and isinstance(review.get("reviewer"), str)
+            and review["reviewer"].strip().lower() not in ("", "self", "implementer", "same-session")):
+        return {}
+    return review
+
+
+def rejection(run, tid, commit) -> str:
+    """Why the independent review rejects this commit of a task, on one line, or "" when it does not."""
+    review = task_review(run, tid, commit)
+    if review.get("met") is not False:
+        return ""
+    return " ".join(str(review.get("evidence") or "").split()) or "the review gives no evidence"
+
+
 def pending_reviews(run, state, history, done):
+    """The finished high-risk tasks whose commit no independent review has accepted. history is that of standing()."""
     pending = []
     for task in state["tasks"]:
         tid = task["id"]
         if tid not in done or task.get("risk") != "high":
             continue
-        try:
-            review = json.loads((run / f"logs/{tid}-review.json").read_text(encoding="utf-8-sig"))
-            proof = history[tid][-1].get("proof")
-            exempt = isinstance(proof, dict) and proof.get("result") == "exempt"
-            # the gate writes the removed log; a run from 0.9 has one saved by hand
-            if not has_text(run / f"logs/{tid}.log") or not (
-                    exempt or any(has_text(run / f"logs/{tid}{suffix}") for suffix in ("-removed.log", "-red.log"))):
-                review = None
-        except (OSError, ValueError):
-            review = None
-        if not (isinstance(review, dict) and review.get("task") == tid
-                and review.get("commit") == history[tid][-1]["commit"]
-                and review.get("independent") is True and review.get("met") is True
-                and all(isinstance(review.get(k), str) and review[k].strip() for k in ("reviewer", "evidence", "red"))
-                and review["reviewer"].strip().lower() not in ("self", "implementer", "same-session")):
+        review, proof = task_review(run, tid, history[tid][-1]["commit"]), history[tid][-1].get("proof")
+        exempt = isinstance(proof, dict) and proof.get("result") == "exempt"
+        # the gate writes the removed log; a run from 0.9 has one saved by hand
+        logged = has_text(run / f"logs/{tid}.log") and (
+            exempt or any(has_text(run / f"logs/{tid}{suffix}") for suffix in ("-removed.log", "-red.log")))
+        if not (logged and review.get("met") is True
+                and all(isinstance(review.get(k), str) and review[k].strip() for k in ("evidence", "red"))):
             pending.append(tid)
     return pending
 

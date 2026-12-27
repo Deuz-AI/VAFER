@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 
-from vafer_delivery import PENDING, append, git, git_run, pending_reviews, read_lines, record, write_whole
+from vafer_delivery import PENDING, append, git, git_run, pending_reviews, read_lines, record, rejection, write_whole
 from vafer_lock import Refuse, alone, await_index
 from vafer_plan import fingerprint, read_text
 from vafer_proof import move_branch, proof_report, restore
@@ -122,18 +122,58 @@ def passed(state, task, entry):
             and is_ancestor(state["repo"], sha) and is_ancestor(state["repo"], state["base"], sha))
 
 
+def versions(state, task, entries):
+    """The passes of a task whose commits are on the branch, oldest first, and the attempts after the last of them."""
+    good = [i for i, entry in enumerate(entries) if passed(state, task, entry)]
+    return [entries[i] for i in good], entries[good[-1] + 1 if good else 0:]
+
+
+def reopened(run, task, made) -> str:
+    """Why a high-risk task is open again, or "": its review rejects the first version. made is what versions() found.
+    A second version gets no further try."""
+    return rejection(run, task["id"], made[0]["commit"]) if task.get("risk") == "high" and len(made) == 1 else ""
+
+
+def rejections(run, state, history) -> dict:
+    """What independent reviews had against each high-risk task, oldest first, as {id: [{commit, evidence}]}. The entry of
+    a second version names the verdict on the first one, for its own review replaces that file."""
+    found = {}
+    for task in state["tasks"]:
+        if task.get("risk") == "high" and (made := versions(state, task, history.get(task["id"], []))[0]):
+            commit, first = made[-1]["commit"], made[-1].get("rejected")
+            now = rejection(run, task["id"], commit)
+            if said := [*([first] if first else []), *([{"commit": commit, "evidence": now}] if now else [])]:
+                found[task["id"]] = said
+    return found
+
+
+def standing(state, history, done) -> dict:
+    """The same history, in which the entries of each finished task end with the commit that counts: a review can accept
+    it after attempts at a new version have failed."""
+    ended = {}
+    for task in state["tasks"]:
+        entries = history.get(task["id"], [])
+        if task["id"] in done and len(entries) > 1 and (later := versions(state, task, entries)[1]):
+            ended[task["id"]] = entries[:-len(later)]
+    return {**history, **ended}
+
+
 def task_groups(run, state):
-    groups = {"done": [], "failed": [], "parked": [], "skipped": [], "incomplete": []}
+    """The ids per state. Those under incomplete and rejected, which a review has opened again, are also in another list."""
+    groups = {"done": [], "failed": [], "parked": [], "skipped": [], "incomplete": [], "rejected": []}
     by = ledger(run) if current_inputs(state) else {}
     for t in state["tasks"]:
-        entries = by.get(t["id"], [])
-        fails = sum(e.get("status") == "fail" for e in entries)
-        if entries and all(e.get("result") == "INCOMPLETE" for e in entries):
-            groups["incomplete"].append(t["id"])
-        if entries and passed(state, t, entries[-1]):
+        made, later = versions(state, t, by.get(t["id"], []))
+        again = reopened(run, t, made)
+        if made and not again:
             groups["done"].append(t["id"])
-        else:
-            groups["parked" if fails >= 2 else "failed" if fails else "skipped"].append(t["id"])
+            continue
+        fails = sum(e.get("status") == "fail" for e in later)
+        if later and all(e.get("result") == "INCOMPLETE" for e in later):
+            groups["incomplete"].append(t["id"])
+        groups["parked" if fails >= 2 else "failed" if fails else "skipped"].append(t["id"])
+        if again and fails < 2:
+            groups["rejected"].append(t["id"])
     return groups
 
 
@@ -151,7 +191,7 @@ def failed_once(history):
 
 
 def proofs(run, state, done, review=None):
-    history = ledger(run)
+    history = standing(state, ledger(run), done)
     return proof_report(state, {tid: history[tid] for tid in [*done, *([FIX] if correction(state, history) else [])]}, review or {})
 
 
@@ -163,18 +203,25 @@ def check_ready(run, state, task, groups, history):
     held = {p.casefold() for other in groups["failed"] + groups["parked"] if other != tid for p in tasks[other]["files"]}
     if held.intersection(p.casefold() for p in task["files"]):
         raise Refuse("task overlaps an unfinished attempt")
-    if pending := pending_reviews(run, state, history, groups["done"]):
+    if tid not in groups["rejected"] and groups["rejected"]:
+        raise Refuse(f"{groups['rejected'][0]} was rejected by its review; build it again first")
+    if pending := pending_reviews(run, state, standing(state, history, groups["done"]), groups["done"]):
         raise Refuse("independent task review required: " + ", ".join(pending))
     if waiting := [dep for dep in task["needs"] if dep not in groups["done"]]:
         raise Refuse(f"{tid} needs a passing commit for {', '.join(waiting)}")
 
 
+def build_order(state, groups) -> list:
+    """The tasks as they are built: one that a review has opened again comes first, the others follow in plan order."""
+    return sorted(state["tasks"], key=lambda task: task["id"] not in groups["rejected"])
+
+
 def next_task(state, groups):
-    """The first task in plan order that can still be built, or None. A parked task keeps its files to itself and blocks
+    """The first task in build order that can still be built, or None. A parked task keeps its files to itself and blocks
     whatever needs it."""
     out = set(groups["parked"])
     held = {p.casefold() for task in state["tasks"] if task["id"] in out for p in task["files"]}
-    for task in state["tasks"]:
+    for task in build_order(state, groups):
         if task["id"] in groups["done"]:
             continue
         if task["id"] not in out and not out.intersection(task["needs"]) and not held.intersection(p.casefold() for p in task["files"]):

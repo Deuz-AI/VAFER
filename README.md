@@ -123,7 +123,7 @@ For the CSV export above, you can follow one requirement through the whole run.
 |---|---|
 | Design | `spec.md` records `- AC1: An empty report has only the header.` |
 | Plan | A task lists `Covers: AC1` and the command that tests the exact output. Lint catches missing coverage or dependencies. |
-| Build | The task test runs before the commit, then once more without the change, where it has to fail. When the gate refuses a task, the task gets a second attempt with the reason and the log. After a second failure it is parked: its edits move to `logs/T1-parked.patch` in the run folder and its files return to the last commit. The other tasks go on, except those that need it or share a file with it. |
+| Build | The task test runs before the commit, then once more without the change, where it has to fail. When the gate refuses a task, the task gets a second attempt with the reason and the log. After a second failure it is parked: its edits move to `logs/T1-parked.patch` in the run folder and its files return to the last commit. The other tasks go on, except those that need it or share a file with it. A high-risk task that its independent review rejects is built and reviewed again, once. |
 | Verify | The reviewer cites the test for AC1. The script checks the review, task commits and full suite against the current commit. |
 
 Ask for design alone to stop at `spec.md`. Ask for diagnosis alone to inspect a failure without changing code. Debug can also fix a small bug and verify the correction. Dependent changes go through planning.
@@ -136,7 +136,7 @@ Build keeps its spec, plan, ledger, logs, debug notes, review, `verify.json` and
 |---|---|
 | **PASS** | All tasks passed and their commits are in the current history. Inputs match. The full suite passed on this commit with a clean tree before, after and now. The review covers every criterion and every weak test, and has no open high-severity findings. |
 | **FAIL** | A task, test or criterion failed, the reviewer rejected a proof, or a high-severity finding remains. |
-| **INCOMPLETE** | Evidence is missing, stale or insufficient for delivery. |
+| **INCOMPLETE** | Evidence is missing, stale or insufficient for delivery, or independent reviews rejected both versions of a high-risk task. |
 
 After a task's test passes, the gate puts the task's non-test files back to their old version for a few seconds and runs the test again. The result is recorded as `proof`.
 
@@ -302,7 +302,7 @@ In the deep-research comparison, the judges found no errors in the checked facts
 The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
-- In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds up to three: one corrects, one reviews the correction, and one records the result if the first gives up or is cut off. In a session only the second review adds one.
+- In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds up to three: one corrects, one reviews the correction, and one records the result if the first gives up or is cut off. A rejected high-risk task adds two, one that corrects it and one that reviews it again. In a session only the reviewers count.
 - A build run that is cut off resumes the same way, or from its ledger when the run id is lost or the session built it.
 - A second brainstorm round can steer away from the earlier ideas (`avoid`), stay inside one theme (`focus`) or use angles of your own (`lenses`).
 
@@ -337,13 +337,13 @@ The times and the vafer:eval agent counts are estimates for the current versions
 |---|---|
 | `lint <plan>` | Checks plan format, spec coverage and complete signatures. The flag `ignored-file` names a file that `.gitignore` covers, since no commit would hold it. Prints the tasks in build order, `mode` (`session` for up to three tasks, `workflow` for more) and the expected agents and minutes. |
 | `start <run> <plan> <repo>` | Refuses a dirty tree and a git without a known author, creates the run branch and skips tasks the ledger shows as passed. When a run was cut off, it goes on with the unfinished edits of the next task. `--python "py -3"` sets the launcher that the briefs print. |
-| `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
+| `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, which can send it back to `implement` once, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
 | `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. `left` names new files that the test or a hook left behind, now in `logs/T1-left/`. A successful replay returns the original commit. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
 | `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
 | `gate <run> --fix` | Tests and commits the correction after a review with open points, as `R1`. It has two attempts. After a first failure the edits stay, and `brief <run> fix` gives the reason and the log. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. After a second failure the edits move to `logs/R1-parked.patch` and the files return to the last commit. `gate <run> --fix --blocked --reason "<sentence>"` ends the correction before that. |
 | `doctor <run>` or `finish <run>` | Two names for one inventory: the current branch, `run_branch`, `from` (the branch the run left), worktrees, ignored directories, active changes and recorded events. All files stay in place. |
 | `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt, and as `left` the files that the suite left behind. Each new package requires a fresh review of its HEAD. |
-| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `patches` names the saved edits of parked tasks, `left` the files that test runs left behind and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
+| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `rejected` holds what independent reviews found wrong in a task, `patches` names the saved edits of parked tasks, `left` the files that test runs left behind and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`
 

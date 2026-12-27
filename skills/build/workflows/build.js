@@ -5,8 +5,8 @@ export const meta = {
   phases: [
     { title: 'Prepare the workspace', detail: 'lint the plan, create the branch, resume from the ledger' },
     { title: 'Implement the plan', detail: 'one agent per task writes it and runs the gate, which tests it with and without the change and commits' },
-    { title: 'Repair failed checks', detail: 'one fresh agent for a task that failed its first gate' },
-    { title: 'Review risky changes', detail: 'check the task commit against its requirements' },
+    { title: 'Repair failed checks', detail: 'one fresh agent for a task that failed its first gate or that its review sent back' },
+    { title: 'Review risky changes', detail: 'check the task commit against its requirements; a rejected task is built and checked once more' },
     { title: 'Review the branch', detail: 'package the branch, run the suite, one reviewer reads the diff' },
     { title: 'Fix review findings', detail: 'only when the review leaves points open: one agent corrects them in at most two attempts, one reviews the correction' },
   ],
@@ -33,12 +33,12 @@ const obj = (required, properties) => ({ type: 'object', required, properties })
 const bool = { type: 'boolean' }
 const strs = list(str())
 
+const TASKS = list(obj(['id', 'title', 'files', 'needs', 'risk', 'effort'], { id: str(), title: str(), files: strs, needs: strs, risk: str(), effort: str() }))
 const START = obj(['ok'], {
   ok: bool, error: str('the error text when the script refused'),
   flags: list(obj(['kind'], { kind: str(), task: { type: ['string', 'null'] }, detail: str() })),
   goal: str(), branch: str(), base: str(), verified: bool,
-  tasks: list(obj(['id', 'title', 'files', 'needs', 'risk', 'effort'], { id: str(), title: str(), files: strs, needs: strs, risk: str(), effort: str() })),
-  done: strs, pending_reviews: strs, parked: strs, held: strs, retrying: strs, unfinished: strs,
+  tasks: TASKS, done: strs, pending_reviews: strs, waiting: TASKS, rejected: strs, parked: strs, held: strs, retrying: strs, unfinished: strs,
 })
 const GATE = obj(['ok'], {
   ok: bool, error: str('the error text when the script refused'),
@@ -51,7 +51,7 @@ const WORK = obj(['gate', 'reason', 'stray', 'rulings'], {
   stray: list(str(), 'the stray list the gate printed'),
   rulings: list(str(), "each choice the task left open, as 'decided X because Y; cost if wrong Z'"),
 })
-const CHECK = obj(['met'], { met: bool, reason: str('what is missing when met is false') })
+const CHECK = obj(['met'], { met: bool, reason: str('what is missing when met is false'), error: str('the error text when the brief refused; empty otherwise') })
 const REVIEW = obj(['package_error', 'suite_exit', 'suite_last_line', 'findings', 'declined', 'verdict', 'to_fix'], {
   verdict: { type: 'string', enum: ['PASS', 'FAIL', 'INCOMPLETE'], description: 'result as status printed it, also on exit 1; INCOMPLETE when status is missing or refused' },
   to_fix: { type: 'integer', description: 'to_fix as status printed it; 0 when status is missing or refused' },
@@ -110,13 +110,6 @@ log(short(S.goal) + ' · ' + todo.length + say(' görev · ', ' tasks · ') + S.
 if ((S.unfinished || []).length) log(say('Yarım kalan düzenlemelerle sürüyor: ', 'Going on with unfinished edits: ') + S.unfinished.join(', '))
 const stop = (error) => ({ ...state({ dropped }), ok: false, result: 'INCOMPLETE', error })
 
-const reviewTask = async (id) => {
-  phase('Review risky changes')
-  const result = await ask(follow('check', id), { label: id + ' · ' + say('Değişikliği incele', 'Review change'), phase: 'Review risky changes', schema: CHECK, effort: 'high' })
-  if (result && result.met === true) return ''
-  return `review required for ${id}${result && result.reason ? ': ' + result.reason : ''}`
-}
-
 // What the gate made of an agent's work, as {gate, reason, stray}. The script's record settles it when the agent ends
 // without a result, and also when one that may try again itself reports a failure: then why closes its work.
 // flags name the attempt for the script.
@@ -133,20 +126,59 @@ const settle = async (work, id, flags, label, step, why) => {
 }
 const noteStray = (work) => { for (const f of work.stray || []) if (!declared.has(f)) stray.add(f) }
 
+const rejected = new Set(S.rejected || []) // tasks that a review has sent back, which it can do once
 // One attempt at a task.
 const attempt = async (t, last) => {
-  const step = last ? 'Repair failed checks' : 'Implement the plan'
+  const back = rejected.has(t.id)
+  const step = last || back ? 'Repair failed checks' : 'Implement the plan'
   phase(step)
-  const action = last ? say('Düzelt', 'Fix') : say('Uygula', 'Implement')
+  const action = back ? say('İncelemeye göre düzelt', 'Answer the review') + (last ? say(', son deneme', ', last attempt') : '')
+    : last ? say('Düzelt', 'Fix') : say('Uygula', 'Implement')
   const work = await ask(follow('implement', t.id), { label: [t.id, action, short(t.title)].filter(Boolean).join(' · '), phase: step, schema: WORK,
-    effort: last ? 'high' : ['low', 'medium', 'high'].includes(t.effort) ? t.effort : 'medium' })
-  const record = last ? say('Sonucu yeniden kaydet', 'Record the result again') : say('Sonucu kaydet', 'Record the result')
+    effort: last || back ? 'high' : ['low', 'medium', 'high'].includes(t.effort) ? t.effort : 'medium' })
+  const record = (last ? say('Sonucu yeniden kaydet', 'Record the result again') : say('Sonucu kaydet', 'Record the result'))
+    + (back ? say(', incelemeden sonra', ', after the review') : '')
   return settle(work, t.id, '--blocked ' + t.id, t.id + ' · ' + record, step)
 }
 
+// Build a task in these attempts, until it is done or parked. Returns why the run has to stop, or ''.
+const buildTask = async (t, attempts) => {
+  for (const last of attempts) {
+    const work = await attempt(t, last)
+    if (work.gate === 'refused') return `${t.id} was refused: ${work.reason || 'no message'}`
+    noteStray(work)
+    if (work.gate === 'pass') {
+      done.push(t.id)
+      return ''
+    }
+    log(`${t.id}: ${short(work.reason)}`)
+  }
+  parked.push(t.id)
+  t.files.forEach((f) => held.add(f.toLowerCase()))
+  return ''
+}
+
+// The independent review of a finished high-risk task. After a first rejection the task is built and reviewed once more.
+const reviewTask = async (t) => {
+  for (;;) {
+    phase('Review risky changes')
+    const action = rejected.has(t.id) ? say('Yeni sürümü incele', 'Review the new version') : say('Değişikliği incele', 'Review change')
+    const result = await ask(follow('check', t.id), { label: t.id + ' · ' + action, phase: 'Review risky changes', schema: CHECK, effort: 'high' })
+    if (result && result.met === true) return ''
+    const why = result && (result.error || result.reason) ? ': ' + (result.error || result.reason) : ''
+    if (!result || result.error) return `review required for ${t.id}${why}`
+    if (rejected.has(t.id)) return `independent reviews rejected ${t.id} twice, see ${run}/logs/${t.id}-review.json${why}`
+    log(`${t.id}: ${say('inceleme geri çevirdi', 'the review sent it back')}${short(why)}`)
+    rejected.add(t.id)
+    done.splice(done.indexOf(t.id), 1)
+    const error = await buildTask(t, [false, true])
+    if (error || !done.includes(t.id)) return error
+  }
+}
+
 for (const id of S.pending_reviews || []) {
-  const open = await reviewTask(id)
-  if (open) return stop(open)
+  const error = await reviewTask((S.waiting || []).find((t) => t.id === id) || { id, title: '', files: [] })
+  if (error) return stop(error)
 }
 const retrying = new Set(S.retrying || [])
 for (const t of todo) {
@@ -155,22 +187,9 @@ for (const t of todo) {
     skipped.push(id)
     continue
   }
-  let work = null
-  for (const last of retrying.has(id) ? [true] : [false, true]) {
-    work = await attempt(t, last)
-    if (work.gate === 'refused') return stop(`${id} was refused: ${work.reason || 'no message'}`)
-    noteStray(work)
-    if (work.gate === 'pass') break
-    log(`${id}: ${short(work.reason)}`)
-  }
-  if (work.gate !== 'pass') {
-    parked.push(id)
-    t.files.forEach((f) => held.add(f.toLowerCase()))
-    continue
-  }
-  done.push(id)
-  const open = t.risk === 'high' ? await reviewTask(id) : ''
-  if (open) return stop(open)
+  const error = await buildTask(t, retrying.has(id) ? [true] : [false, true])
+    || (t.risk === 'high' && done.includes(id) ? await reviewTask(t) : '')
+  if (error) return stop(error)
 }
 
 // The one correction of the open points, and its review. The agent makes both attempts. Returns null when the first

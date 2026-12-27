@@ -9,7 +9,8 @@ from vafer_delivery import changed, few, git, git_run, ignored, listed, owning_u
 from vafer_lock import Refuse, await_index, git_file
 from vafer_plan import read_text
 from vafer_proof import check, exchange, move_branch, note_kept, on_disk, park, unstage
-from vafer_run import announce, branch_of, check_ready, checkout, current_inputs, forget, keep, ledger, load, task_groups
+from vafer_run import (announce, branch_of, check_ready, checkout, current_inputs, forget, keep, ledger, load, rejections,
+                       standing, task_groups)
 from vafer_verify import TAIL, patient, run_cmd, test_result
 
 
@@ -39,10 +40,11 @@ def gate_task(run, ids, timeout, blocked, reason, message, seen):
     if tid in groups["done"]:
         if changed(state["repo"]):
             raise Refuse("completed task has new edits")
-        return answer(run, state, tasks[tid], history[tid][-1])
+        return answer(run, state, tasks[tid], standing(state, history, [tid])[tid][-1])
     check_ready(run, state, tasks[tid], groups, history)
+    more = {"rejected": rejections(run, state, history)[tid][-1]} if tid in groups["rejected"] else None
     return answer(run, state, tasks[tid], attempt(run, state, {**tasks[tid], "message": message}, timeout,
-                                                  blocked_reason(reason) if blocked else "", last=tid in groups["failed"]))
+                                                  blocked_reason(reason) if blocked else "", last=tid in groups["failed"], more=more))
 
 
 def made_meanwhile(tid, seen, history):

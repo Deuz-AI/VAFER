@@ -653,7 +653,7 @@ class HygieneTest(BriefCase):
 
     def test_render(self):
         from vafer_brief import render
-        values = {"reason": "a {{log}} b \\1", "log": "x.log", "debug": ""}
+        values = {"reason": "a {{log}} b \\1", "log": "x.log", "debug": "", "heading": "Again", "first": "", "found": ""}
         text = render("retry", values)
         self.assertIn("failed: a {{log}} b \\1\n", text)
         self.assertIn("Its log is x.log.", text)

@@ -8,7 +8,8 @@ from vafer_delivery import at_work, changed, declared, few, git, has_text, recor
 from vafer_fix import TITLE, edited, notes, to_solve
 from vafer_lock import Refuse
 from vafer_plan import criterion_texts, read_text
-from vafer_run import check_ready, command, correction, current_inputs, failed_once, ledger, left_behind, load, proofs, task_groups
+from vafer_run import (check_ready, command, correction, current_inputs, failed_once, ledger, left_behind, load, proofs, rejections,
+                       standing, task_groups)
 from vafer_workspace import FIX, output_dir, prepare_output
 
 BRIEFS = Path(__file__).resolve().parents[1] / "briefs"
@@ -37,20 +38,29 @@ def bullets(lines) -> str:
     return "".join(f"\n- {line}" for line in lines)
 
 
-def second(run, tid, failed, debug="") -> str:
-    """The part of a brief for a second attempt. debug is the file for the cause, if it has one of its own."""
-    return render("retry", {"reason": failed.get("reason") or "no reason recorded", "log": place(run / f"logs/{tid}.log"),
-                            "debug": debug})
+def another(run, tid, failed=None, debug="", rejected=None) -> str:
+    """The part of a brief for another try, after a failed attempt, a review that rejects the first version, or both.
+    debug is the file for the cause, if it has one of its own."""
+    return render("retry", {
+        "heading": "This is the second and last attempt" if failed else "The review sent this task back",
+        "reason": failed.get("reason") or "no reason recorded" if failed else "",
+        "log": place(run / f"logs/{tid}.log") if failed else "", "debug": debug,
+        "first": rejected["commit"] if rejected else "", "found": rejected["evidence"] if rejected else ""})
 
 
 def implement(run, state, task, shared):
     tid, groups, history = task["id"], task_groups(run, state), ledger(run)
+    said = rejections(run, state, history).get(tid, [])
     if tid in groups["done"]:
-        raise Refuse(f"{tid} is done, commit {history[tid][-1]['commit'][:7]}")
+        if len(said) > 1:
+            raise Refuse(f"independent reviews reject both versions of {tid}, and a third try needs a new run: {said[-1]['evidence']}")
+        raise Refuse(f"{tid} is done, commit {standing(state, history, [tid])[tid][-1]['commit'][:7]}")
     check_ready(run, state, task, groups, history)
     if other := sorted(set(changed(state["repo"])) - set(task["files"])):
         raise Refuse(f"{tid} does not declare these changed files: " + ", ".join(other[:10]))
-    retry = second(run, tid, history[tid][-1], place(run / f"logs/{tid}-debug.md")) if tid in groups["failed"] else ""
+    failed, back = tid in groups["failed"], said[-1] if tid in groups["rejected"] else None
+    retry = another(run, tid, history[tid][-1] if failed else None, place(run / f"logs/{tid}-debug.md") if failed else "",
+                    back) if failed or back else ""
     return "implement", {
         **shared, "goal": state.get("goal", ""), "consumes": "; ".join(task.get("consumes", [])),
         "produces": "; ".join(task.get("produces", [])), "run_line": task["run"], "retry": retry,
@@ -62,15 +72,18 @@ def check(run, state, task, shared):
     tid = task["id"]
     if task.get("risk") != "high":
         raise Refuse(f"{tid} is not a high-risk task, the branch review covers it")
-    if tid not in task_groups(run, state)["done"]:
+    groups = task_groups(run, state)
+    if tid in groups["rejected"]:
+        raise Refuse(f"{tid} was rejected by its review; build it again first")
+    if tid not in groups["done"]:
         raise Refuse(f"{tid} has no passing commit to review")
-    entry = ledger(run)[tid][-1]
-    proof = entry.get("proof") or {}
+    entry = standing(state, ledger(run), [tid])[tid][-1]
+    proof, first = entry.get("proof") or {}, entry.get("rejected") or {}
     exempt = proof.get("reason", "") if proof.get("result") == "exempt" else ""
     logs = {key: run / f"logs/{tid}{suffix}.log" for key, suffix in
             (("log", ""), ("removed", "-removed"), ("emptied", "-emptied"))}
     return "check", {
-        **shared, "commit": entry["commit"], "exempt": exempt, "review": place(run / f"logs/{tid}-review.json"),
+        **shared, "commit": entry["commit"], "first": first.get("commit", ""), "found": first.get("evidence", ""), "exempt": exempt, "review": place(run / f"logs/{tid}-review.json"),
         **{key: place(path) if has_text(path) and not (exempt and key != "log") else "" for key, path in logs.items()}}
 
 
@@ -97,7 +110,7 @@ def fix(run, state, task, shared):
     prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the notes yet
     first = failed_once(ledger(run))
     return "fix", {**shared, "items": bullets(points), "files": ", ".join(declared(state)), "notes": place(notes(run)),
-                   "retry": second(run, FIX, first) if first else "", "gate": command(state, run, "gate", "--fix"),
+                   "retry": another(run, FIX, first) if first else "", "gate": command(state, run, "gate", "--fix"),
                    "blocked": command(state, run, "gate", '--fix --blocked --reason "<sentence>"')}
 
 
