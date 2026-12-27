@@ -139,7 +139,7 @@ SUMMARIES = [(re.compile(line, re.M), ran, skipped) for line, ran, skipped in (
     (r"^\?[ \t]+\S+[ \t]+\[no test files\]", None, None),  # go
     (r"^(?:=+ )?\d+(?:/\d+)? tests? collected\b.* in [\d.]+s\b", None, None),  # pytest --collect-only
     # unittest, where the parts of a test count as skipped too
-    (r"^[ \t]*Ran \d+ tests? (?:in|across) .*(?:\s+^(?:OK|FAILED)\b.*)?", r"Ran (\d+)", r"skipped=(\d+)"),
+    (r"^[ \t]*Ran \d+ tests? in .*(?:\s+^(?:OK|FAILED)\b.*)?", r"Ran (\d+)", r"skipped=(\d+)"),
     # pytest
     (r"^(?:=+ )?(?=.*\b\d+ (?:passed|failed|skipped|deselected|xfailed|xpassed)\b)\d+ [a-z]+(?: [a-z]+)?"
      r"(?:, \d+ [a-z]+(?: [a-z]+)?)* in [\d.]+s\b", r"(\d+) (?:passed|failed|xfailed|xpassed)\b", None),
@@ -149,6 +149,12 @@ SUMMARIES = [(re.compile(line, re.M), ran, skipped) for line, ran, skipped in (
     (r"^Tests: +(?:0 total|(?:\d+ (?:failed|skipped|todo|passed), )+\d+ total)$", r"(\d+) (?:passed|failed)", None),
     (r"^ +Tests  +(?:no tests$|\d+ (?:failed|expected fail|passed|skipped|todo)\b.*\(\d+\)$)",
      r"(\d+) (?:passed|failed|expected fail)\b", None),
+    # playwright: from its first line to its last count, for the tests can print anything in between
+    (r"^Running \d+ tests? using \d+ workers?(?:, shard .*)?$(?:\n(?!Running \d+ tests? using ).*)*"
+     r"\n  \d+ (?:failed|interrupted|flaky|skipped|did not run|passed \([\d.]+[a-z]+\))$",
+     r"(?m)^  (\d+) (?:failed|interrupted|flaky|passed \([\d.]+[a-z]+\))$", None),
+    # bun
+    (r"^ \d+ (?:pass|skip|todo|fail)\n(?: .*\n)*Ran \d+ tests? across \d+ files?\b", r"(?m)^ (\d+) (?:pass|fail)$", None),
     # node
     (r"^[ \t]*(?:ℹ|#)[ \t]+(?:tests[ \t]+0|pass[ \t]+\d+|fail[ \t]+[1-9]\d*)$", r"(?:pass|fail)[ \t]+(\d+)", None),
     # mocha

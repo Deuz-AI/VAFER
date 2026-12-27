@@ -34,6 +34,9 @@ def node(tests, passed, skipped=0, sign="ℹ"):
 CTEST = "    Start 1: a\n1/1 Test #1: a ....{}   0.01 sec\n\n100% tests passed, 0 tests failed out of {}\n"
 DOTNET = "{}!  - Failed:     0, Passed:     {}, Skipped:     {}, Total:     {}, Duration: 3 ms - App.dll (net9.0)\n"
 GO_NONE, GO_NO_FILE, GO_RAN = ("ok  \texample\t0.002s [no tests to run]\n", "?   \texample\t[no test files]\n", "ok  \texample\t0.4s\n")
+PLAYWRIGHT = "\nRunning {} using {}\n\n{}"
+PLAYED = PLAYWRIGHT.format("5 tests", "3 workers", "  5 passed (3.2s)\n")
+BUN = "bun test v1.2.0\n\n{}Ran {} tests across 1 files. [12.00ms]\n"
 OUTPUTS = {  # name: (output, exit code, result)
     "jest, filter without a match": (JEST_NONE, 0, "INCOMPLETE"),
     "jest, no file": ("No tests found, exiting with code 0\n", 0, "INCOMPLETE"),
@@ -94,6 +97,29 @@ OUTPUTS = {  # name: (output, exit code, result)
     "unittest, all skipped": ("\nRan 2 tests in 0.001s\n\nOK (skipped=2)\n", 0, "INCOMPLETE"),
     "unittest, two parts of one test skipped": ("\nRan 1 test in 0.001s\n\nOK (skipped=2)\n", 0, "PASS"),
     "unittest, an expected failure ran": ("\nRan 2 tests in 0.001s\n\nOK (skipped=1, expected failures=1)\n", 0, "PASS"),
+    "playwright, ran": (PLAYED, 0, "PASS"),
+    "playwright, a flaky one": (PLAYWRIGHT.format("5 tests", "3 workers", "  1 flaky\n    [chromium] > a.spec.ts:3:1 > a\n"
+                                                  "  4 passed (3.2s)\n"), 0, "PASS"),
+    "playwright, only a flaky one": (PLAYWRIGHT.format("1 test", "1 worker", "  1 flaky\n"), 0, "PASS"),
+    "playwright, some skipped": (PLAYWRIGHT.format("5 tests", "3 workers", "  2 skipped\n  3 passed (1.5m)\n"), 0, "PASS"),
+    "playwright, all skipped": (PLAYWRIGHT.format("3 tests", "1 worker", "  3 skipped\n"), 0, "INCOMPLETE"),
+    "playwright, all skipped, a shard": (PLAYWRIGHT.format("3 tests", "1 worker, shard 1 of 2", "  3 skipped\n"), 0, "INCOMPLETE"),
+    "playwright, one failed": (PLAYWRIGHT.format("5 tests", "3 workers", "  1 failed\n    a.spec.ts:3:1\n  4 passed (3.2s)\n"), 1, "FAIL"),
+    "playwright after an empty vitest": ("No test files found, exiting with code 0\n" + PLAYED, 0, "PASS"),
+    "playwright, all skipped after an empty vitest": ("No test files found, exiting with code 0\n" + PLAYWRIGHT.format(
+        "3 tests", "1 worker", "  3 skipped\n"), 0, "INCOMPLETE"),
+    "playwright, two runs, one without a test": (PLAYWRIGHT.format("3 tests", "1 worker", "  3 skipped\n") + PLAYED, 0, "PASS"),
+    "playwright, a quoted summary beside skipped tests": (PLAYWRIGHT.format(
+        "3 tests", "1 worker", "the page says 5 passed (3.2s) today\n  3 skipped\n"), 0, "INCOMPLETE"),
+    "playwright, no summary": (PLAYWRIGHT.format("3 tests", "1 worker", "done\n"), 0, "PASS"),
+    "a line of skipped tests without playwright": ("  3 skipped\n", 0, "PASS"),
+    "a quoted summary of playwright beside an empty run": ("the log says 5 passed (3.2s) here\n" + JEST_NONE, 0, "INCOMPLETE"),
+    "bun, ran": (BUN.format(" 5 pass\n 0 fail\n", 5), 0, "PASS"),
+    "bun, some skipped": (BUN.format(" 1 pass\n 2 skip\n 0 fail\n 1 expect() calls\n", 3), 0, "PASS"),
+    "bun, all skipped": (BUN.format(" 0 pass\n 3 skip\n 0 fail\n", 3), 0, "INCOMPLETE"),
+    "bun, nothing": (BUN.format("", 0), 0, "INCOMPLETE"),
+    "bun, one failed": (BUN.format(" 1 pass\n 1 fail\n", 2), 1, "FAIL"),
+    "bun, all skipped beside a full pytest": (BUN.format(" 0 pass\n 3 skip\n 0 fail\n", 3) + "2 passed in 0.02s\n", 0, "PASS"),
     "an empty package beside a full one, go": (GO_NO_FILE + GO_RAN + GO_NONE, 0, "PASS"),
     "an empty package beside a full one, jest": (JEST_ONE + "No tests found, exiting with code 0\n", 0, "PASS"),
     "an empty package beside a full one, dotnet": ("No test is available in B.dll.\n" + DOTNET.format("Passed", 5, 0, 5), 0, "PASS"),

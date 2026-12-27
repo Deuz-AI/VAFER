@@ -69,6 +69,7 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       out now, run_branch that of the run and from the one start left, null when unknown. Like status they report as
       running that a gate, package or start is at work, and as interrupted what a killed one left behind: {marker, task,
       files, next}. start, gate and package put its files back and give a commit it made its ledger entry.
+      For a folder without run.json they and status say, with exit 2, that no build was started there.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
       declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, kept, rejected, card}; rejected:
       {id: [{commit, evidence}]} of each high-risk task whose last version its review rejects; to_fix: findings of severity high or
@@ -76,7 +77,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       is open; patches: {id: file} of the parked tasks and a failed correction;
       left: {id or suite: files that its commands left behind}; kept: as in gate, per id; unrecorded: commits since base that the gate did not
       make. A weak task needs an entry under proof in review.json.
-      Exit 1 on FAIL or INCOMPLETE. Writes verify.json and card.md, the evidence for each requirement. A task is done
+      Exit 1 on FAIL or INCOMPLETE. Writes verify.json and card.md, the evidence for each requirement. The card is
+      for everybody: of a weak reason it has the name of the error alone, and paths are relative or start with ~. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
 
 Stdlib only. It never pushes, never skips commit hooks, never commits an undeclared file and works only on
@@ -91,7 +93,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_brief import cmd_brief
 from vafer_card import render
-from vafer_delivery import DIFF, at_work, changed, few, git, git_run, inspect_run, owning_up, pending_reviews, record, survey, tidy
+from vafer_delivery import DIFF, at_work, changed, check_started, few, git, git_run, inspect_run, owning_up, pending_reviews, record, survey, tidy
 from vafer_fix import cmd_fix, cut_off, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
 from vafer_lock import Refuse, alone
@@ -234,6 +236,7 @@ def package(run, timeout, left):
                "proof": proofs(run, state, task_groups(run, state)["done"])}
 
 def cmd_status(run: Path):
+    check_started(run)
     state = load(run, reporting=True)
     repo = state["repo"]
     notes = [f"## {t['id']}\n\n{read_text(log)}" for t in state["tasks"]

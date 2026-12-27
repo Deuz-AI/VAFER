@@ -36,6 +36,10 @@ MISSING = re.compile(r"^.*(?:No module named|cannot import name|Cannot find modu
 ERROR = re.compile(r"^[^\S\n]*(?:E\s+)?[\w.]*(?:Error|Exception|error(?:\[\w+\])?)(?::.*)?$", re.M)
 UNLOADED = re.compile(r"^ImportError: Failed to import test module|\bERROR collecting\b|\berrors? during collection\b", re.M)
 RAN = re.compile(r"^Ran [1-9]\d* tests? in\b|^(?:=+ )?(?:.*, )?[1-9]\d* failed\b.* in [\d.]+s", re.M)
+NO_ASSERTION = "the test fails without the change, but on no assertion"
+UNFINISHED = "emptied the test did not run to its end"
+WEAK = re.compile(rf"{NO_ASSERTION}: (?P<line>.*?)(?P<end>; with (?:(?!; with ).)+ {UNFINISHED})?")
+NAMED = re.compile(r"[\w.]*(?:Error|Exception|error)(?: ?\[\w+\])?(?=:|$)|exit -?\d+$")
 VACUOUS = "the test passes without the change, so it proves nothing: assert the new behaviour"
 
 
@@ -303,8 +307,17 @@ def verdict(log, code, seconds) -> dict:
     if found := ASSERTION.findall(output):  # unittest prints the test's name first, then what differed
         return say("proven", one_line(min(found, key=lambda line: line.startswith("FAIL: "))))
     errors = MISSING.findall(output) or ERROR.findall(output) or [x for x in output.splitlines() if x.strip()]
-    return say("weak", "the test fails without the change, but on no assertion: "
-               + (one_line(errors[-1]) if errors else f"exit {code}"))
+    return say("weak", f"{NO_ASSERTION}: " + (one_line(errors[-1]) if errors else f"exit {code}"))
+
+
+def without_output(reason) -> list:
+    """What a text for everybody shows in place of this reason, and of the line of test output in it: the name of the
+    error. The rest of the line can hold a path, an address or a password. As [(text, replacement)], the longer first."""
+    if not (found := WEAK.fullmatch(reason)):
+        return []
+    name = NAMED.match(found["line"])
+    short = NO_ASSERTION + (f": {name[0]}" if name else "") + (found["end"] or "")
+    return [(reason, short), *([(found["line"], name[0])] if name else [])]
 
 
 def functions(node, prefix=""):
@@ -382,7 +395,7 @@ def emptied_verdict(weak, names, log, code, seconds) -> dict:
         loaded = re.search(r"^FAIL: ", output, re.M) or not UNLOADED.search(output) and (ran or "unittest" not in command)
         if loaded and (found := ASSERTION.findall(output) or ran and (ERROR.findall(output) or ["an error"])):
             return say("proven", one_line(f"with {who} emptied: " + one_line(min(found, key=lambda x: x.startswith("FAIL: ")))))
-    return {**weak, "reason": f"{weak['reason']}; with {who} emptied the test did not run to its end"}
+    return {**weak, "reason": f"{weak['reason']}; with {who} {UNFINISHED}"}
 
 
 def check(repo, run, task, seconds, timeout, trace=None) -> dict:

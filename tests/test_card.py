@@ -1,7 +1,11 @@
 """status writes card.md: one row per requirement with its evidence, then what is still open."""
 from __future__ import annotations
 
+import io
 import json
+import os
+from contextlib import redirect_stdout
+from pathlib import Path
 import re
 import unittest
 
@@ -151,11 +155,72 @@ class RunTest(build.RepoCase):
         self.assertEqual(build.git(self.repo, "status", "--porcelain", "-uall"), "")
 
 
+FAILS = "the test fails without the change, but on no assertion: "
+
+
+def spellings(path):
+    """How a path can stand in a text."""
+    slashes = Path(path).as_posix()
+    found = [slashes, str(path), slashes.replace("/", "\\"), slashes.replace("/", "\\\\")]
+    return found + ([x.swapcase() for x in found] + ["/" + slashes.replace(":", "", 1)] if os.name == "nt" else [])
+
+
+class PublicTest(build.RepoCase):
+    """A task that only adds a constant leaves its proof weak, with a line of the test output as the reason."""
+
+    def test_the_card_keeps_paths_output_and_mentions_to_itself(self):
+        self.write("settings.py", "NAME = 'x'\n")
+        build.git(self.repo, "add", "-A")
+        build.git(self.repo, "commit", "-q", "-m", "before")
+        code, out = self.start(build.plan(build.block("T1", "Add LIMIT for @media", files="settings.py, tests/test_limit.py", proof=None,
+                                                      run=f"{SUITE} -p test_limit.py"),
+                                          header=f"Goal: Use @media rules and @tanstack/query\nSuite: {SUITE}"))
+        self.assertEqual(code, 0, out)
+        self.write("settings.py", "NAME = 'x'\nLIMIT = 3\n")
+        self.write("tests/test_limit.py", "import unittest\nfrom settings import LIMIT\n\n\nclass Case(unittest.TestCase):\n"
+                                          "    def test_it(self):\n        self.assertEqual(LIMIT, 3)\n")
+        code, out = self.cli("gate", self.run, "--tasks", "T1")
+        self.assertEqual(code, 0, out)
+        reason = self.ledger()[-1]["proof"]["reason"]
+        self.assertTrue(reason.startswith(FAILS + "ImportError: cannot import name 'LIMIT' from 'settings' ("), reason)
+
+        head = self.cli("package", self.run)[1]["head"]
+        root, home = self.repo.resolve(), Path.home()
+        claim = " and ".join([*(f"{x}/src/a.py" for x in spellings(root)), *(f"{x}/notes" for x in spellings(home)), "a@b.example"])
+        for proof in ({}, {"T1": {"met": True, "evidence": f"{root / 'settings.py'}:2, read {reason}"}}):
+            (self.run / "review.json").write_text(json.dumps({
+                "head": head, "declined": [str(home)], "proof": proof, "criteria": {},
+                "findings": [{**FINDING, "file": "settings.py", "line": 2, "claim": claim}]}), encoding="utf-8")
+            out = self.cli("status", self.run)[1]
+            self.assertEqual(out["result"], "PASS" if proof else "INCOMPLETE", out)
+            self.assertEqual(out["proof"]["weak"], {"T1": reason})
+            self.assertEqual(reason in "".join(out["reasons"]), not proof)
+            card_text = (self.run / "card.md").read_text(encoding="utf-8")
+            unescaped = re.sub(r"\\([\\`|*_<])", r"\1", card_text)
+            for path in spellings(root) + spellings(home):
+                for text in (card_text, unescaped):
+                    self.assertNotIn(path.casefold(), text.casefold())
+            self.assertNotIn("cannot import name", card_text)
+            for log in (self.run / "logs").glob("*.log"):
+                for line in filter(None, map(str.strip, log.read_text(encoding="utf-8").splitlines()[1:])):
+                    if len(line) > 5:
+                        self.assertNotIn(line, unescaped)
+            self.assertIn(f"| T1 Add LIMIT for `@media` | not proven: {FAILS}ImportError | ", card_text)
+            self.assertTrue(card_text.startswith("# Use `@media` rules and `@tanstack/query`\n"), card_text)
+            self.assertIn(" · settings.py:2 · " + " and ".join(["src/a.py"] * len(spellings(root)) + ["~/notes"] * len(spellings(home))
+                                                               + ["a@b.example"]) + "\n", card_text)
+            self.assertIn("- not judged · ~\n", card_text)
+        self.assertIn(f"| settings.py:2, read {FAILS}ImportError |\n", card_text)
+        with redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(build.vb.main(["brief", str(self.run), "review"]), 0)
+        self.assertIn(reason, printed.getvalue())
+
+
 def rendered(*titles, covers=(), texts=None, review=None, met=(), **report):
     """A card from plain data: tasks T1, T2 and so on, all built and proven unless the report says otherwise."""
     ids = [f"T{n}" for n, _ in enumerate(titles, 1)]
     state = {"goal": report.pop("goal", "Goal"), "criteria": list(texts or {}),
-             "tasks": [{"id": tid, "title": title, "covers": list(covers)} for tid, title in zip(ids, titles)]}
+             "repo": report.pop("repo", None), "tasks": [{"id": tid, "title": title, "covers": list(covers)} for tid, title in zip(ids, titles)]}
     proof = {"proven": [], "weak": {}, "exempt": {}, "unrecorded": [], **report.pop("proof", {"proven": ids})}
     report = {"result": "PASS", "done": ids, "suite": "pass", "review": "current", "reasons": [], "findings": [],
               "criteria": {"met": list(met), "total": len(texts or {})}, "proof": proof, "head": "f" * 40, **report}
@@ -211,6 +276,41 @@ class RenderTest(unittest.TestCase):
         self.assertIn(r" \`g\|h\` or `i` ", row[4])
         self.assertIn(r"\<!-- \<details> \*i\*", row[4])
         self.assertIn(r"\_\_init\_\_.py test_x", row[4])
+
+    def test_a_weak_reason_ends_with_the_name_of_the_error(self):
+        end = "; with a, b emptied the test did not run to its end"
+        secret = "sqlalchemy.exc.OperationalError: cannot connect to postgresql://app:S3cret@db/prod"
+        for reason, shown in ((FAILS + secret, FAILS + "sqlalchemy.exc.OperationalError"),
+                              (FAILS + secret + end, FAILS + "sqlalchemy.exc.OperationalError" + end),
+                              (FAILS + "ValueError: a; with S3cret in it" + end, FAILS + "ValueError" + end),
+                              (FAILS + "Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'S3cret'", FAILS + "Error [ERR_MODULE_NOT_FOUND]"),
+                              (FAILS + "error[E0432]: unresolved import `S3cret`", FAILS + "error[E0432]"),
+                              (FAILS + "S3cret: no such thing", FAILS[:-2]), (FAILS + "S3cret" + end, FAILS[:-2] + end),
+                              (FAILS + "exit 3", FAILS + "exit 3"), ("no tests ran without the change", "no tests ran without the change")):
+            with self.subTest(reason):
+                text = rendered("One", proof={"weak": {"T1": reason}}, reasons=[f"a reviewer has to read the test of T1 ({reason})"])
+                self.assertEqual(text.count("S3cret"), 0, text)
+                self.assertIn(f"\n- a reviewer has to read the test of T1 ({shown})\n- T1 One · not proven: {shown}\n", text)
+                self.assertIn(f"| T1 One | not proven: {shown} | ", text)
+        text = rendered("One", proof={"weak": {"T1": FAILS + secret}}, review={"declined": ["it says " + secret]})
+        self.assertIn("- not judged · it says sqlalchemy.exc.OperationalError\n", text)
+
+    def test_paths_of_the_project_become_relative(self):
+        for repo, there, elsewhere in (("D:\\work\\my app", r"d:\WORK/my app", r"D:\work\my app-2\x"), ("/srv/my.app", "/srv/my.app", "/srv/my.app2/x")):
+            for text, shown in (("{}/src/a.py:3 is wrong", "src/a.py:3 is wrong"), ("see {}.", "see the project folder."), ("({}/)", "(the project folder/)"),
+                                ("in {}\\src\\deep\\a.py, too", "in src/deep/a.py, too"), ("`{}/.gitignore`", "`.gitignore`"),
+                                ("{}/app/[slug]/p.ts", "app/[slug]/p.ts")):
+                with self.subTest(text, repo=repo):
+                    self.assertIn(f"\n- {shown}\n", rendered("One", repo=repo, reasons=[text.format(there)]))
+            self.assertIn(elsewhere.replace("\\", "\\\\"), rendered("One", repo=repo, reasons=[elsewhere]))
+
+    def test_no_text_mentions_anybody(self):
+        for text, shown in (("@media", "`@media`"), ("(@a-b, @c.d('x')).", "(`@a-b`, `@c.d`('x'))."), ("@tanstack/query.", "`@tanstack/query`."),
+                            ("pkg@1.2 a@b.example", "pkg@1.2 a@b.example"), ("`@media` stays", "`@media` stays"),
+                            ("x/@types/node", "x/`@types/node`"), ("`@a | @b`", r"\``@a` \| `@b`\`"), ("*@me*", r"\*`@me`\*"), ("_@me_", r"\_`@me_`"),
+                            ("a @ b", "a @ b")):
+            with self.subTest(text):
+                self.assertIn(f"\n- {shown}\n", rendered("One", reasons=[text]))
 
     def test_turkish_text_survives(self):
         text = rendered("Başlık ğüşiöçıİ", covers=["AC1"], texts={"AC1": "Boş ay yalnız başlığı yazar."}, goal="Dışa aktarım")

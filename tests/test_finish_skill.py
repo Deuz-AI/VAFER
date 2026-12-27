@@ -67,6 +67,16 @@ class StartBranchTest(build.RepoCase):
             self.assertIsNone(self.recorded().get("from", "missing"))
         self.assertEqual(self.inspected(), (None, "feature", "feature"))
 
+    def test_a_folder_without_a_build_is_named_in_one_sentence(self):
+        self.write(".vafer/research/2026-12-20-x/report.md", "findings")
+        for folder in (self.repo / ".vafer/research/2026-12-20-x", self.repo / ".vafer/none"):
+            for command in ("finish", "doctor", "status"):
+                with self.subTest(command, folder=folder.name):
+                    self.assertEqual(self.cli(command, folder), (2, {
+                        "ok": False, "error": f"no build was started in {folder}: the folder has no run.json"}))
+            for command, more in (("package", ()), ("gate", ("--tasks", "T1")), ("brief", ("review",))):
+                self.assertIn("run.json missing; run start first", self.cli(command, folder, *more)[1]["error"])
+
     def test_finish_and_doctor_name_both_branches_wherever_head_is(self):
         self.start()
         self.assertEqual(self.inspected(), ("main", RUN_BRANCH, RUN_BRANCH))

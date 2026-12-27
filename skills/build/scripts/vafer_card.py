@@ -1,22 +1,66 @@
-"""card.md: what a Build run proved for each requirement, and what is still open. It also reads as a pull request text."""
+"""card.md: what a Build run proved for each requirement, and what is still open. It also reads as a pull request text.
+Everybody may read it: paths of the project are relative, the home folder is ~, a weak proof shows no line of test output
+and no @name is left that GitHub would notify."""
 from __future__ import annotations
 
+import os
 import re
 
+from vafer_proof import without_output
 from vafer_workspace import FIX
 
 HEAD = "| Requirement | Task | Without the change | Commit | Review |\n|---|---|---|---|---|"
 MARKUP = r"[\\`|*]|(?<![^\W_])_|_(?![^\W_])|<(?=[A-Za-z/!?])"  # what Markdown or HTML would act on
 CODE = r"(?<!`)`[^`]+`(?!`)"
+MENTION = r"(?<![^\W_])(?<![^\W_]_)@\w[\w-]*(?:[./][\w-]+)*"  # an address such as a@b.example has a letter before it
 RANK = {"high": 0, "medium": 1, "low": 2}
 
 
 def plain(value) -> str:
-    """Any text on one line, safe in a table cell. Inline code stays code unless a pipe or backslash is in it."""
+    """Any text on one line, safe in a table cell. Inline code stays code unless a pipe or backslash is in it,
+    and a word with a leading @ becomes code."""
     def escape(found):
         text = found[0]
-        return text if len(text) > 1 and not set("|\\").intersection(text) else re.sub(MARKUP, r"\\\g<0>", text)
-    return re.sub(f"{CODE}|{MARKUP}", escape, "" if value is None else " ".join(str(value).split()))
+        if text[0] == "@":
+            return f"`{text}`"
+        if len(text) == 1:
+            return "\\" + text
+        return re.sub(f"{MENTION}|{MARKUP}", escape, text) if set("|\\").intersection(text) else text
+    return re.sub(f"{CODE}|{MENTION}|{MARKUP}", escape, "" if value is None else " ".join(str(value).split()))
+
+
+def folder(path):
+    """A pattern for this folder and what follows it, in every spelling: any slashes, also doubled, any case, and a drive
+    as Git Bash or WSL writes it. None for the root of a drive, which says nothing."""
+    first, *parts = re.split(r"[\\/]+", str(path).rstrip("\\/"))
+    if not any(parts):
+        return None
+    start = rf"(?:{first}|(?<![\w.])(?:/mnt)?/{first[0]})" if re.fullmatch("[A-Za-z]:", first) else r"(?<![\w.])" + re.escape(first)
+    return re.compile(start + "".join(r"[\\/]+" + re.escape(part) for part in parts) + r"(?![\w-]|\.\w)"
+                      r"(?P<rest>(?:[\\/]+[^\s\\/\"'`|<>:*?,;)\]][^\s\\/\"'`|<>:*?,;]*)*)", re.I)
+
+
+def public(repo, weak):
+    """A function that makes a value fit for everybody, with all texts in it: paths of the project become relative, the home
+    folder becomes ~, and the reasons in weak lose their line of test output."""
+    places = [(pattern, short) for paths, short in ((repo, ""), (os.path.expanduser("~"), "~")) if paths
+              for path in dict.fromkeys((str(paths), os.path.realpath(paths))) if (pattern := folder(path))]
+    output = sorted((pair for reason in weak for pair in without_output(reason)), key=lambda pair: -len(pair[0]))
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if not isinstance(value, str):
+            return value
+        for text, short in output:
+            value = value.replace(text, short)
+        for pattern, short in places:
+            value = pattern.sub(lambda found: (short + re.sub(r"[\\/]+", "/", found["rest"])).removeprefix("/")
+                                or "the project folder", value)
+        return value
+    return clean
 
 
 def joined(*parts, sep=" · "):
@@ -50,7 +94,9 @@ def row(*cells):
 def render(state, report, texts, review, history, testable) -> str:
     """The whole card. state is run.json, report what status found, texts the criteria by id, review is review.json,
     history the ledger entries per task, testable the number of tasks whose test has to be proven."""
-    review = review if report["review"] == "current" else {}
+    clean = public(state.get("repo"), report["proof"]["weak"].values())
+    state, report, texts, history = map(clean, (state, report, texts, history))
+    review = clean(review) if report["review"] == "current" else {}
     tasks, proof, met = state["tasks"], report["proof"], report["criteria"]["met"]
     names = {t["id"]: joined(t["id"], plain(t["title"]), sep=" ") for t in tasks} | {FIX: f"{FIX} Fix review findings"}
     proven = sum(t["id"] in proof["proven"] for t in tasks)

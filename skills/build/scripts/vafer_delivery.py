@@ -302,9 +302,16 @@ def payload(repo, files, dirty, head, ignoring=()):
     return head, snapshot
 
 
+def check_started(run):
+    """For the commands that explain a folder: any folder of VAFER, or none, can be what the user asks about."""
+    if not (run / "run.json").is_file():
+        raise Refuse(f"no build was started in {run}: the folder has no run.json")
+
+
 def inspect_run(run):
     """An interruption may leave the branch switched. Inspect without calling start/status."""
     from vafer_workspace import output_dir
+    check_started(run)
     state = json.loads((run / "run.json").read_text(encoding="utf-8-sig"))
     if not isinstance(state, dict) or not isinstance(state.get("repo"), str):
         raise ValueError("invalid run record")
