@@ -24,8 +24,8 @@ Every command prints one JSON object on stdout. Exit 0 ok, 1 a check failed, 2 r
   doctor <run> / finish <run>  -> read-only workspace, worktree and event inventory. Like status they report files an
       interrupted gate left swapped as interrupted: {marker, task, files, next}; start, gate and package restore them.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
-      declined, result, reasons, criteria, proof}; a weak task needs an entry under proof in review.json.
-      Exit 1 on FAIL or INCOMPLETE. Writes verify.json. A task is done
+      declined, result, reasons, criteria, proof, card}; a weak task needs an entry under proof in review.json.
+      Exit 1 on FAIL or INCOMPLETE. Writes verify.json and card.md, the evidence for each requirement. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
 
 Stdlib only. It never pushes, never skips commit hooks, never commits an undeclared file and works only on
@@ -38,8 +38,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
+from vafer_card import render
 from vafer_delivery import changed, git_run, inspect_run, interrupted, payload, pending_reviews, record
-from vafer_plan import WIDTH, estimate, exempt_reason, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
+from vafer_plan import WIDTH, criterion_texts, estimate, exempt_reason, fingerprint, items, lint_file, lint_text, make_waves, norm_path, read_text
 from vafer_proof import check, proof_report, restore
 from vafer_workspace import check_fresh_build, output_dir, pending_inputs, prepare_output
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
@@ -376,11 +377,10 @@ def cmd_status(run: Path):
         verdict["reasons"].append(f"a gate was interrupted, {cut['marker']} names files to put back: {cut['next']}")
         if verdict["result"] == "PASS":
             verdict["result"] = "INCOMPLETE"
-    suite_state = verdict["suite"]
     k = len(suite["uncommitted"]) if isinstance(suite.get("uncommitted"), list) else 0
     rest = ", ".join(f"{len(v)} {k}" for k, v in groups.items() if k != "done" and v)
     line = (f"vafer:build {len(groups['done'])}/{len(state['tasks'])} tasks done" + (f" ({rest})" if rest else "")
-            + f", suite {suite_state}" + (f" ({k} uncommitted file{'s' if k > 1 else ''} in the tree)" if k else "")
+            + f", suite {verdict['suite']}" + (f" ({k} uncommitted file{'s' if k > 1 else ''} in the tree)" if k else "")
             + f", {len(findings)} finding{'s' if len(findings) != 1 else ''}"
             + (f" ({dropped} outside the diff dropped)" if dropped else ""))
     commits = int(git(repo, "rev-list", "--count", f"{state['base']}..HEAD")) if is_ancestor(repo, state["base"]) else 0
@@ -389,9 +389,14 @@ def cmd_status(run: Path):
                 and (t["id"] in groups["done"] or not exempt_reason(t.get("proof")))]
     line += (f", {len(ac['met'])}/{ac['total']} criteria, {len(proof['proven'])}/{len(testable)} tests proven"
              f", {verdict['result']}")
-    return save_report(run, {**verdict, "line": line, "proof": proof, **groups, "branch": state["branch"],
+    report = {**verdict, "line": line, "proof": proof, **groups, "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
-        "declined": declined, "interrupted": cut})
+        "declined": declined, "interrupted": cut, "card": str(run / "card.md")}
+    prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the card yet
+    texts = criterion_texts(read_text(state["spec"]) if Path(state.get("spec") or "").is_file() else "")
+    card = render(state, report, texts, review, ledger(run), len(testable))
+    (run / "card.md").write_text(card, encoding="utf-8", newline="\n")
+    return save_report(run, report)
 
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):

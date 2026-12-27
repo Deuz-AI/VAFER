@@ -130,7 +130,7 @@ Ask for design alone to stop at `spec.md`. Ask for diagnosis alone to inspect a 
 
 ### Verification
 
-Build keeps its spec, plan, ledger, logs, debug notes, review and `verify.json` in `.vafer/build/<date>-<slug>/`. Run `status` again before delivery. The workflow's `workflow_ok` field only reports whether it ran.
+Build keeps its spec, plan, ledger, logs, debug notes, review, `verify.json` and `card.md` in `.vafer/build/<date>-<slug>/`. Run `status` again before delivery. The workflow's `workflow_ok` field only reports whether it ran.
 
 | Result | Meaning for Build |
 |---|---|
@@ -148,6 +148,16 @@ After a task's test passes, the gate puts the task's non-test files back to thei
 | exempt | The plan gave a reason with `Proof: exempt: <reason>`, or only tests changed. The reviewer judges the reason. |
 
 The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is interrupted, the next `start`, `gate` or `package` puts the files back first.
+
+`status` also writes `card.md`, the summary to show the user and to paste into a pull request. Ask for a translation if you want one. It has one row per requirement with the tasks, the result without the change, the commits and the reviewer's evidence. Everything still open follows below the table.
+
+```markdown
+**PASS** · 1/1 tasks · suite pass · 1/1 criteria · 1/1 tests proven · `1a2b3c4`
+
+| Requirement | Task | Without the change | Commit | Review |
+|---|---|---|---|---|
+| **AC1** An empty report has only the header. | T1 Write the header | the test fails | `1a2b3c4` | tests/test_export.py:12 checks the empty header |
+```
 
 To check changes outside Build, ask VAFER to verify them. It runs the relevant tests first. Ask for a project-wide check to run the full suite. Each scope gets its own report and log.
 
@@ -333,7 +343,7 @@ The times and the vafer:eval agent counts are estimates for the current versions
 | `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. Use `--blocked T1` to record a blocked attempt. A successful replay returns the original commit. |
 | `doctor <run>` or `finish <run>` | Inspect branch, worktrees, ignored directories, active changes and recorded events. All files stay in place. |
 | `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt. Each new package requires a fresh review of its HEAD. |
-| `status <run>` | Recomputes the delivery verdict and writes `verify.json`. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
+| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`
 
@@ -364,7 +374,7 @@ skills/
   brainstorm/            SKILL.md · workflows/brainstorm.js
   design/                SKILL.md · references/spec.md
   plan/                  SKILL.md · references/example.md
-  build/                 SKILL.md · references/plan-format.md · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py
+  build/                 SKILL.md · references/plan-format.md · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py · scripts/vafer_proof.py · scripts/vafer_card.py
   debug/                 SKILL.md
   verify/                SKILL.md · scripts/vafer_verify.py
   eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py

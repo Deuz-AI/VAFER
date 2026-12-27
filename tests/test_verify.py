@@ -110,6 +110,7 @@ class DeliveryTests(build.RepoCase):
         self.assertEqual(out["ok"], expected == "PASS")
         self.assertEqual(code, int(expected != "PASS"))
         self.assertEqual(json.loads((self.run / "verify.json").read_text(encoding="utf-8")), out)
+        self.assertIn(f"**{expected}** · ", Path(out["card"]).read_text(encoding="utf-8"))
         return out
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")

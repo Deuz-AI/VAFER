@@ -478,9 +478,9 @@ class HygieneTest(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names - STDLIB, {"vafer_delivery", "vafer_plan", "vafer_proof", "vafer_verify", "vafer_workspace"})
+        self.assertEqual(names - STDLIB, {"vafer_card", "vafer_delivery", "vafer_plan", "vafer_proof", "vafer_verify", "vafer_workspace"})
         proof = SCRIPT.with_name("vafer_proof.py")
-        for module in (SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), proof, *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
+        for module in (SCRIPT.with_name("vafer_card.py"), SCRIPT.with_name("vafer_plan.py"), SCRIPT.with_name("vafer_delivery.py"), proof, *list((REPOSITORY / "skills/verify/scripts").glob("*.py"))):
             tree = ast.parse(module.read_text(encoding="utf-8"))
             own = {"vafer_delivery", "vafer_plan", "vafer_verify"} if module == proof else set()
             for node in ast.walk(tree):

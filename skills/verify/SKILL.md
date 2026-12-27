@@ -18,7 +18,7 @@ Use the specified run or the Build result's run folder. Check it against the cur
 
 `python "<this skill's folder>/../build/scripts/vafer_build.py" status "<run>"`
 
-This recomputes the decision from the plan, spec, ledger, git, suite and review. Read the returned JSON even on exit 1. A missing review or stale suite requires Build's package and review steps again. Do not replace missing evidence with a standalone test result. Only PASS permits delivery. Report the line, reasons, unverified criteria and any findings. The report is `<run>/verify.json`.
+This recomputes the decision from the plan, spec, ledger, git, suite and review. Read the returned JSON even on exit 1. A missing review or stale suite requires Build's package and review steps again. Do not replace missing evidence with a standalone test result. Only PASS permits delivery. Report the line, reasons, unverified criteria and any findings. The report is `<run>/verify.json`. Show the user `<run>/card.md`, the summary with one row per requirement, translated if they want. It is also the text to paste into a pull request.
 
 ## Other changes
 

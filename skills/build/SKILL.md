@@ -54,7 +54,7 @@ The call returns at once with a run id; note it. The result arrives later as a t
 
 Run `python "<script>" status "<run>"` when the workflow returns, even after a partial result if start succeeded. This invokes the shared `vafer:verify` checks. Read JSON on exit 1 too. The workflow's `workflow_ok` describes execution. Only a fresh `PASS` in `verify.json` with no workflow failure permits delivery.
 
-Report the line, reasons, rulings, parked or skipped tasks, stray files and file:line findings in the user's language. For FAIL or INCOMPLETE, explain the next required check. Use vafer:finish for the inventory. Only on PASS offer PR, merge or keep. Do not push or merge without permission.
+Show the user `<run>/card.md`, the evidence per requirement, translated if they want. It is also the text to paste into a pull request. Add rulings, parked or skipped tasks, and stray files in the user's language. For FAIL or INCOMPLETE, explain the next required check. Use vafer:finish for the inventory. Only on PASS offer PR, merge or keep. Do not push or merge without permission.
 
 ## Resume
 

@@ -178,6 +178,15 @@ class WorkspaceTests(build.RepoCase):
         self.assertFalse((self.run / "run.json").exists())
         self.assertEqual(log.read_text("utf-8"), "personal log")
 
+    def test_a_new_build_does_not_replace_a_card(self):
+        self.write(f"{self.run.relative_to(self.repo).as_posix()}/card.md", "my notes")
+        with (self.repo / ".git/info/exclude").open("a", encoding="utf-8") as f:
+            f.write("\n/.vafer/\n")
+        code, out = self.cli("start", self.run, self.plan, self.repo)
+        self.assertEqual(code, 2)
+        self.assertIn("card.md", out["error"])
+        self.assertEqual((self.run / "card.md").read_text("utf-8"), "my notes")
+
     def test_directory_is_not_a_file(self):
         (self.repo / "src").mkdir()
         code, out = self.start(build.plan(build.block("T1", files="src")))

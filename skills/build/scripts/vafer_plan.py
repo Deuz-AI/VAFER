@@ -57,8 +57,9 @@ def signatures(value: str) -> list:
     parts.append(value[start:])
     return items("\n".join(parts), r"\n")
 
-def acceptance_ids(spec_text, flag):
-    ids, fence = [], None
+def criterion_lines(spec_text):
+    """(id, text) of every acceptance criterion, in order. What stands in a code fence is an example."""
+    fence = None
     for line in spec_text.splitlines():
         fm = FENCE.match(line)
         if fm and not fence:
@@ -67,14 +68,21 @@ def acceptance_ids(spec_text, flag):
             if fm and fm[1][0] == fence[0] and len(fm[1]) >= len(fence) and not fm[2].strip():
                 fence = None
         elif m := CRITERION.match(line):
-            key = m[1].upper()
-            if key in ids:
-                flag("duplicate-criterion", None, f"{key} appears twice in the spec")
-            elif not m[2].strip():
-                flag("empty-criterion", None, f"{key} needs an observable outcome")
-            else:
-                ids.append(key)
+            yield m[1].upper(), m[2].strip()
+
+def acceptance_ids(spec_text, flag):
+    ids = []
+    for key, text in criterion_lines(spec_text):
+        if key in ids:
+            flag("duplicate-criterion", None, f"{key} appears twice in the spec")
+        elif not text:
+            flag("empty-criterion", None, f"{key} needs an observable outcome")
+        else:
+            ids.append(key)
     return ids
+
+def criterion_texts(spec_text) -> dict:
+    return dict(criterion_lines(spec_text))
 
 def parse(text: str):
     """Header fields before the first task, then '## T<n>: <title>' blocks. Do runs to the end of its block."""

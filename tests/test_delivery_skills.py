@@ -48,6 +48,12 @@ class SessionSkills(unittest.TestCase):
             self.assertIn(phrase, verify)
         self.assertIn("vafer:verify", body("build"))
 
+    def test_the_card_is_what_the_user_sees(self):
+        codex = (ROOT.parent / ".agents/skills/build/SKILL.md").read_text(encoding="utf-8")
+        for text in (body("build"), body("verify"), codex, (ROOT.parent / "README.md").read_text(encoding="utf-8")):
+            for phrase in ("card.md", "pull request", "translat"):
+                self.assertIn(phrase, text)
+
 
 if __name__ == "__main__":
     unittest.main()
