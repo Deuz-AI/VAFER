@@ -1,6 +1,7 @@
 """Evidence shared by the task gate, review, and read-only run inspection."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
@@ -9,9 +10,9 @@ import os
 import re
 import subprocess
 
-from vafer_lock import RUNNING, running
+from vafer_lock import RUNNING, Refuse, running
 from vafer_verify import patient, read_record, set_aside
-from vafer_workspace import prepare_output
+from vafer_workspace import prepare_output, redirected
 
 MARKER = "removed.json"  # there while a rerun without the change has project files swapped out
 PENDING = "pending.json"  # there from just before a commit until the ledger has its entry
@@ -108,12 +109,13 @@ def git(repo, *args, raw=False, **more):
     return p.stdout if raw else p.stdout.decode("utf-8", "replace").strip()
 
 
-def changed(repo, allowed=()) -> list:
-    """Repo-relative paths that differ from HEAD or are untracked, minus ignored files and untracked bytecode."""
-    return [name for _, name in changes(repo, allowed)]
+def changed(repo) -> list:
+    """Repo-relative paths that differ from HEAD or are untracked, minus ignored files, untracked bytecode and whatever
+    is untracked in VAFER's own folder."""
+    return [name for _, name in changes(repo)]
 
 
-def changes(repo, allowed=()) -> list:
+def changes(repo) -> list:
     """The same as (git's two letters, path); "??" stands for an untracked file."""
     # without the lock that git takes to refresh its index: a reader must not get in the way of a gate that commits
     check = git_run(repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
@@ -122,9 +124,8 @@ def changes(repo, allowed=()) -> list:
     raw = check.stdout.decode("utf-8", "replace")
     parts, out = iter(raw.split("\0")), []
     for entry in filter(None, parts):
-        if entry[:2] == "??" and entry[3:] in allowed:
-            continue
-        out += [(entry[:2], entry[3:])] if entry[:2] != "??" or not re.search(r"(^|/)__pycache__/|\.pyc$", entry[3:]) else []
+        if entry[:2] != "??" or not re.search(r"^\.vafer/|(^|/)__pycache__/|\.pyc$", entry[3:]):
+            out.append((entry[:2], entry[3:]))
         if entry[0] in "RC":  # a rename or copy is followed by its source path
             out.append((entry[:2], next(parts, "")))
     return out
@@ -135,21 +136,89 @@ def declared(state) -> list:
     return list(dict.fromkeys(name for task in state["tasks"] for name in task["files"]))
 
 
-def tidy(repo, run, tid, before=()) -> list:
-    """Move the files that a command of this script left behind to logs/<tid>-left: untracked ones that no task declares
-    and that before, the changed files of the time before the command, does not name. Returns them.
-    The gate runs nothing while such a file is there, so it needs no before."""
-    state = read_record(run / "run.json")
-    kept = {*before, *declared(state)}
-    names = [name for letters, name in changes(repo) if letters == "??" and name not in kept]
-    if names:
+def survey(repo) -> tuple:
+    """What tidy() has to know about the time before a command: the folders of the project, and its .gitignore files with
+    their content. Of untracked folders, empty ones included, git names the topmost, so what is below is looked up here."""
+    root = Path(repo).resolve()
+    shown, hidden = (git(repo, "ls-files", "-z", "--others", "--directory", "--exclude-standard", kind, raw=True)
+                     .decode("utf-8", "replace").split("\0") for kind in ("--cached", "--ignored"))
+    shown, hidden = ([name for name in names if not name.startswith(".vafer/")] for names in (shown, hidden))
+    found = {root / name for name in {name.rpartition("/")[0] for name in shown + hidden}}
+    found |= {folder for path in found for folder in path.parents if folder.is_relative_to(root)}
+    folders = set(filter(Path.is_dir, found))
+    skip = {root / name for name in hidden if name.endswith("/")}
+    todo = [root / name for name in shown if name.endswith("/")]
+    while todo:
+        folder = todo.pop()
+        folders.add(folder)
+        if folder in skip or redirected(folder):
+            continue
+        try:
+            todo += [Path(entry.path) for entry in os.scandir(folder) if entry.is_dir(follow_symlinks=False)]
+        except OSError:  # one that nobody may read: git cannot either
+            continue
+    return folders, {path: data for folder in folders if (data := content(path := folder / ".gitignore")) is not None}
+
+
+def content(path):
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def tidy(repo, run, tid, seen, left, known) -> list:
+    """Move the files that a command of this script left behind to logs/<tid>-left and add their names to the list left:
+    untracked ones that no task declares. seen is the survey before the command, known names the files that had changed
+    before or may change. When another tracked file has changed, or a .gitignore, so that ignored files of the user can
+    look new, nothing is moved. A new .gitignore in a folder that the command made hides nothing of the user's.
+    Returns the .gitignore files that changed."""
+    root, (folders, rules), state, now = Path(repo).resolve(), seen, read_record(run / "run.json"), changes(repo)
+    altered = {path for path, data in rules.items() if path.parent.is_dir() and content(path) != data}
+    fresh = {root / name for _, name in now if Path(name).name == ".gitignore"} - rules.keys()
+    ignoring = sorted(path.relative_to(root).as_posix() for path in altered | {path for path in fresh if path.parent in folders})
+    if ignoring or any(letters != "??" and name not in known for letters, name in now):
+        return ignoring
+    kept, moved = {*known, *declared(state)}, []
+    if names := [name for letters, name in now if letters == "??" and name not in kept]:
         prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the folder yet
-    return set_aside(repo, names, run / "logs" / f"{tid}-left")
+        try:
+            set_aside(repo, names, left_folder(run, tid), folders, moved)
+        finally:
+            left += moved
+            if moved:
+                record(run, state, "gate", "moved", tid, reason=f"moved to logs/{tid}-left: " + ", ".join(moved))
+    return []
 
 
-def few(names) -> list:
-    """The first five names and how many more there are."""
-    return [*names[:5], *([f"and {len(names) - 5} more"] if len(names) > 5 else [])]
+def left_folder(run, tid) -> Path:
+    return run / "logs" / f"{tid}-left"
+
+
+@contextmanager
+def owning_up(run, tid, trace):
+    """An error that ends a command also says what the command had moved or replaced until then. trace holds both lists."""
+    try:
+        yield
+    except (Refuse, OSError, ValueError) as exc:
+        said = [str(exc)]
+        if trace["left"]:
+            said.append(f"moved to {left_folder(run, tid).as_posix()}: " + listed(sorted(set(trace["left"]))))
+        if trace["kept"]:
+            said.append("replaced edits, kept " + ", ".join(trace["kept"]))
+        if len(said) == 1:
+            raise
+        raise Refuse("; ".join(said)) from exc
+
+
+def few(names, most=5) -> list:
+    """The first five names, or as many as given, and how many more there are."""
+    return [*names[:most], *([f"and {len(names) - most} more"] if len(names) > most else [])]
+
+
+def listed(names) -> str:
+    """Names as an error shows them."""
+    return ", ".join(few(names, 10))
 
 
 def ignored(repo, names) -> list:
@@ -194,10 +263,16 @@ def at_work(repo, run):
     return None, cut, f"a gate was interrupted, see {cut['marker']}: {cut['next']}" if cut else ""
 
 
-def payload(repo, files, dirty, head):
-    """Only one writer in this checkout. Reject other inputs and changes made during testing."""
-    if stray := sorted(set(dirty) - set(files)):
-        raise ValueError("unrelated edits prevent an isolated test: " + ", ".join(stray[:10]))
+def unwanted(stray, ignoring) -> list:
+    """The files to name in a refusal, a changed .gitignore first: it can be why the others are there."""
+    return [*ignoring, *sorted(set(stray) - set(ignoring))]
+
+
+def payload(repo, files, dirty, head, ignoring=()):
+    """Only one writer in this checkout. Reject other inputs and changes made during testing. ignoring names the .gitignore
+    files that a command changed: with one of them, files that git ignored before are among the others."""
+    if stray := set(dirty) - set(files):
+        raise ValueError("unrelated edits prevent an isolated test: " + listed(unwanted(stray, ignoring)))
     root = Path(repo).resolve()
     snapshot = {}
     for name in files:
@@ -231,7 +306,7 @@ def inspect_run(run):
     return 0, dict(ok=True, workspace="in-place", branch=look("branch", "--show-current").strip(),
                    **{"from": state.get("from")}, run_branch=state.get("branch"),
                    path=str(run.resolve()), base=state.get("base"), head=look("rev-parse", "HEAD").strip(),
-                   dirty=[x[3:] for x in status if x and not x.startswith("!!")],
+                   dirty=[x[3:] for x in status if x and not x.startswith(("!!", "?? .vafer/"))],
                    ignored=[x[3:] for x in status if x.startswith("!!")],
                    worktrees=[x[9:] for x in look("worktree", "list", "--porcelain", "-z").split("\0")
                               if x.startswith("worktree ")], events=events, unreadable=malformed,

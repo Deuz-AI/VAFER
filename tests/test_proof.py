@@ -626,7 +626,7 @@ class PutTest(unittest.TestCase):
             mode = 0o666 if os.name == "nt" else 0o644
             entry = {"new": {"blob": blob, "mode": mode}, "old": None}
             with self.assertRaisesRegex(ValueError, "blocked.txt"):
-                proof.put_back(repo, repo, {"files": {"blocked.txt": entry, "new.txt": entry}})
+                proof.put_back(repo, repo, {"files": {"blocked.txt": entry, "new.txt": entry}}, [])
             self.assertEqual((repo / "new.txt").read_bytes(), b"new")  # the others still come back
             self.assertTrue((repo / "removed.json").exists())
 

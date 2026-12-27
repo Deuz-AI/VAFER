@@ -9,7 +9,7 @@ restore() after a crash, all through put_back(). Only park() writes the index, a
 from __future__ import annotations
 
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import ast
 import os
 import re
@@ -17,7 +17,8 @@ import stat
 import time
 import warnings
 
-from vafer_delivery import DIFF, MARKER, changed, git, git_run, project_file, record, tidy, write_whole
+from vafer_delivery import (DIFF, MARKER, changed, git, git_run, listed, project_file, record, survey, tidy, unwanted,
+                            write_whole)
 from vafer_lock import await_index
 from vafer_plan import exempt_reason, read_text
 from vafer_verify import patient, read_record, remove_empty, run_cmd, test_result
@@ -70,13 +71,14 @@ def on_disk(path):
         return None
 
 
-def put(root, path, version):
-    """Give one file these bytes and permission bits, or remove it. Its modification time is new on purpose."""
+def put(root, path, version, stay=()):
+    """Give one file these bytes and permission bits, or remove it, with the folders that are empty then and not in stay.
+    Its modification time is new on purpose."""
     if path.exists() and not os.access(path, os.W_OK):
         path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
     if version is None:
         path.unlink(missing_ok=True)
-        remove_empty(path.parent, root)
+        remove_empty(path.parent, root, stay)
         return
     data, mode = version
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,20 +111,44 @@ def head_versions(repo, names):
     return found
 
 
-def put_back(repo, run, marker):
-    """The one way back, for a normal end and for recovery. The marker goes only when every file is in place."""
-    root, done, problems = Path(repo).resolve(), [], []
+def exchange(repo, name, version, known, stay, kept) -> bool:
+    """Give a declared file this version. When the content on disk is neither this nor known by its digest, somebody
+    has just edited the file: git keeps it as a blob, and the list kept names both. Returns whether the file was written."""
+    root = Path(repo).resolve()
+    path = project_file(root, name)
+    now = on_disk(path)
+    if now == version:
+        return False
+    if now and digest(now) not in (digest(version), *known):
+        blob = git(repo, "-c", "core.fsync=loose-object", "hash-object", "-w", "--no-filters", "--stdin", data=now[0])
+        kept.append(f"{name} as git blob {blob}")
+    patient(lambda: put(root, path, version, stay))
+    return True
+
+
+def note_kept(run, tid, found, kept):
+    """Add replaced edits to the list kept, and name them in an event at once: the gate can still die."""
+    kept += found
+    state = read_record(run / "run.json")
+    if found and {"repo", "base", "branch"} <= state.keys():
+        record(run, state, "gate", "kept", tid, reason="replaced later edits, kept " + ", ".join(found))
+
+
+def put_back(repo, run, marker, kept) -> list:
+    """The one way back, for a normal end and for recovery. The marker goes only when every file is in place. Returns the
+    files it wrote and adds the edits that it replaced to the list kept."""
+    root, done, problems, found = Path(repo).resolve(), [], [], []
+    stay = {root / name for name in marker.get("folders", [])}
     files = {name: entry["new"] for name, entry in marker["files"].items()}
     stored = iter(contents(repo, [new["blob"] for new in files.values() if new]))
     for name, new in files.items():
         version = new and (next(stored), new["mode"])
         try:
-            path = project_file(root, name)
-            if on_disk(path) != version:
-                patient(lambda: put(root, path, version))
+            if exchange(repo, name, version, (marker["files"][name]["old"],), stay, found):
                 done.append(name)
         except (OSError, ValueError) as exc:
             problems.append(f"{name}: {exc}")
+    note_kept(run, marker.get("task"), found, kept)
     if problems:
         raise ValueError(f"cannot put the task's files back, {run / MARKER} still names them: " + "; ".join(problems))
     patient((run / MARKER).unlink)
@@ -138,27 +164,30 @@ def stored(repo, now) -> dict:
             for name, blob in zip(present, blobs, strict=True)}
 
 
-def mark(repo, run, task, work, files) -> dict:
-    """Write down what put_back() has to do, before the first project file changes."""
-    marker = {"task": task["id"], "branch": git(repo, "symbolic-ref", "--short", "HEAD"), "work": sorted(work), "files": files}
+def mark(repo, run, task, work, files, folders=()) -> dict:
+    """Write down what put_back() has to do, before the first project file changes. It leaves these folders, even empty."""
+    marker = {"task": task["id"], "branch": git(repo, "symbolic-ref", "--short", "HEAD"), "work": sorted(work), "files": files,
+              "folders": sorted(folders)}
     write_whole(run / MARKER, marker)
     return marker
 
 
-def rerun(repo, run, task, versions, log, limit):
-    """Run the task's command with these versions in place, then restore every declared file exactly."""
+def rerun(repo, run, task, versions, log, limit, kept):
+    """Run the task's command with these versions in place, then restore every declared file exactly. What somebody wrote
+    into one of them meanwhile is added to the list kept."""
     root = Path(repo).resolve()
     prepare_output(run, tasks=[task])  # a run started by an older version does not ignore the new records yet
     now = {name: on_disk(project_file(root, name)) for name in dict.fromkeys(task["files"])}
     new = stored(repo, now)
     marker = mark(repo, run, task, versions, {
-        name: {"new": new.get(name), "old": digest(versions.get(name, now[name]))} for name in now})
+        name: {"new": new.get(name), "old": digest(versions.get(name, now[name]))} for name in now},
+        {folder.as_posix() for name in now for folder in PurePosixPath(name).parents if (root / folder).is_dir()})
     try:
         for name, version in versions.items():
             patient(lambda: put(root, root / name, version))
         return run_cmd(task.get("lines") or task["run"], repo, log, limit)
     finally:
-        put_back(repo, run, marker)
+        put_back(repo, run, marker, kept)
 
 
 def index_lines(entries, names, none) -> bytes:
@@ -210,9 +239,9 @@ def save_patch(repo, run, patch, now, new, head, none):
         os.fsync(fh.fileno())
 
 
-def park(repo, run, task) -> str:
+def park(repo, run, task, kept=None) -> str:
     """Save a task's unfinished edits as logs/<id>-parked.patch, then put its files and their index entries back to HEAD.
-    Returns the path of the patch, or "" when there was nothing to save. The patch is complete before a file changes,
+    An edit that is made meanwhile is added to the list kept. Returns the path of the patch, or "" when there was nothing to save. The patch is complete before a file changes,
     and the marker lets restore() finish an interrupted move."""
     patch, dirty = run / "logs" / f"{task['id']}-parked.patch", set(changed(repo))
     if work := [name for name in dict.fromkeys(task["files"]) if name in dirty]:
@@ -226,7 +255,7 @@ def park(repo, run, task) -> str:
                 for name, version in old.items()}
         unstage(repo, work)
         put_back(repo, run, mark(repo, run, task, work, {
-            name: {"new": back[name], "old": digest(now[name])} for name in work}))
+            name: {"new": back[name], "old": digest(now[name])} for name in work}), [] if kept is None else kept)
     return str(patch) if patch.is_file() else ""
 
 
@@ -237,7 +266,7 @@ def restore(repo, run) -> list:
         return []
     marker = read_record(path)
     files = marker.get("files")
-    if not (isinstance(files, dict) and files and isinstance(marker.get("branch"), str)
+    if not (isinstance(files, dict) and files and isinstance(marker.get("branch"), str) and isinstance(marker.get("folders", []), list)
             and all(isinstance(e, dict) and "old" in e and (e.get("new") is None or isinstance(e["new"], dict)
                     and re.fullmatch("[0-9a-f]{40,64}", str(e["new"].get("blob")))
                     and type(e["new"].get("mode")) is int) for e in files.values())):
@@ -245,13 +274,8 @@ def restore(repo, run) -> list:
     here = git_run(repo, "symbolic-ref", "--short", "-q", "HEAD").stdout.decode("utf-8").strip()
     if here != marker["branch"]:
         raise ValueError(f"{path} names files to put back on {marker['branch']}; switch back to it first")
-    root, kept = Path(repo).resolve(), []
-    for name, entry in files.items():
-        version = on_disk(project_file(root, name))
-        if version and digest(version) not in (entry["old"], (entry["new"] or {}).get("sha256")):  # edited after the crash
-            blob = git(repo, "hash-object", "-w", "--no-filters", "--stdin", data=version[0])
-            kept.append(f"{name} as git blob {blob}")
-    done = put_back(repo, run, marker)
+    kept = []
+    done = put_back(repo, run, marker, kept)
     state = read_record(run / "run.json")
     if {"repo", "base", "branch"} <= state.keys():
         record(run, state, "restore", "ready", marker.get("task"),
@@ -361,11 +385,11 @@ def emptied_verdict(weak, names, log, code, seconds) -> dict:
     return {**weak, "reason": f"{weak['reason']}; with {who} emptied the test did not run to its end"}
 
 
-def check(repo, run, task, seconds, timeout, left=None) -> dict:
+def check(repo, run, task, seconds, timeout, trace=None) -> dict:
     """The proof entry for a task whose test just passed in the given number of seconds. A correction can bring its
     own, for example when a recorded failure of the suite already is the run without the change.
-    What its runs leave behind is moved aside and added to the list left."""
-    left = [] if left is None else left
+    trace takes, in its lists left and kept, the files that its runs leave behind and the edits that they replace."""
+    trace = trace or {"left": [], "kept": []}
     log, second = (run / "logs" / f"{task['id']}-{kind}.log" for kind in ("removed", "emptied"))
     for path in (log, second):  # an earlier attempt's log says nothing about this one
         path.unlink(missing_ok=True)
@@ -379,10 +403,11 @@ def check(repo, run, task, seconds, timeout, left=None) -> dict:
         return {"result": "exempt", "reason": "only tests changed"}
 
     def attempt(versions, path, how):
-        code, spent = rerun(repo, run, task, versions, path, min(timeout, max(60, 3 * seconds + 30)))
-        left.extend(tidy(repo, run, task["id"]))
-        if stray := sorted(set(changed(repo)) - set(task["files"])):
-            raise ValueError(f"the test changed files outside its task when it ran {how}: " + ", ".join(stray[:10]))
+        seen = survey(repo)
+        code, spent = rerun(repo, run, task, versions, path, min(timeout, max(60, 3 * seconds + 30)), trace["kept"])
+        ignoring = tidy(repo, run, task["id"], seen, trace["left"], task["files"])
+        if stray := set(changed(repo)) - set(task["files"]):
+            raise ValueError(f"the test changed files outside its task when it ran {how}: " + listed(unwanted(stray, ignoring)))
         return path, code, spent
     try:
         versions = head_versions(repo, work)

@@ -176,9 +176,10 @@ def next_task(state, groups):
     return None
 
 
-def left_behind(history) -> dict:
-    """The files that the commands of the gate left behind, per task or correction, from all of its attempts."""
-    found = {tid: sorted({name for entry in entries for name in entry.get("left", [])}) for tid, entries in history.items()}
+def left_behind(history, key="left") -> dict:
+    """The files that the commands of the gate left behind, or with kept the edits that it replaced, per task or
+    correction, from all of its attempts."""
+    found = {tid: sorted({name for entry in entries for name in entry.get(key, [])}) for tid, entries in history.items()}
     return {tid: names for tid, names in found.items() if names}
 
 

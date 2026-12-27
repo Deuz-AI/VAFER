@@ -14,8 +14,10 @@ import sys
 import tempfile
 import time
 
-from vafer_workspace import FIX, output_dir, prepare_output
+from itertools import count
 from pathlib import Path
+
+from vafer_workspace import FIX, output_dir, prepare_output
 
 TAIL = 30  # the lines of output that a report repeats
 
@@ -62,11 +64,11 @@ def patient(step):
             time.sleep(wait)
 
 
-def remove_empty(folder, root):
-    """Remove this folder and those above it below root, as far as they are empty. Git keeps no empty folder, and Python
-    would import one as a package."""
+def remove_empty(folder, root, stay=()):
+    """Remove this folder and those above it below root, as far as they are empty and stay does not hold them. Git keeps no
+    empty folder, and Python would import one as a package."""
     for path in (folder, *folder.parents):
-        if path == root:
+        if path == root or path in stay:
             return
         try:
             path.rmdir()
@@ -74,24 +76,36 @@ def remove_empty(folder, root):
             return
 
 
-def set_aside(repo, names, folder) -> list:
-    """Move these files of the project into folder, each under its relative path and in place of an earlier copy, and
-    remove the folders that are empty then. Returns the files moved. Refuses with the name of one that cannot be moved."""
-    root, moved = Path(repo).resolve(), []
+def same_file(a, b) -> bool:
+    if a.is_symlink() or b.is_symlink():
+        return a.is_symlink() and b.is_symlink() and os.readlink(a) == os.readlink(b)
+    return a.is_file() and b.is_file() and a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+
+
+def numbered(path, fits):
+    """This path, or path.2, path.3 and so on: the first one where nothing is yet or that fits."""
+    spots = (path if n == 1 else path.with_name(f"{path.name}.{n}") for n in count(1))
+    return next(spot for spot in spots if not os.path.lexists(spot) or fits(spot))
+
+
+def set_aside(repo, names, folder, stay=(), moved=None) -> list:
+    """Move these files of the project into folder, each under its relative path, and remove the folders that are empty
+    then, except those in stay. An earlier copy stays: the same content is kept once, another one gets a number. Returns
+    the list moved with the names added to it. Refuses with the name of a file that cannot be moved."""
+    root, moved = Path(repo).resolve(), [] if moved is None else moved
     for name in names:
-        path, target = root / name, folder / name
+        path = root / name
 
         def move():
-            for spot in (target, *target.parents):
-                if spot == folder:
-                    break
-                if spot.is_symlink() or spot.is_file():  # an earlier copy, or a file where a folder has to be now
-                    make_writable(spot)
-                    spot.unlink()
-            if target.is_dir():
-                for item in target.rglob("*"):
-                    make_writable(item)
-                shutil.rmtree(target)
+            target = folder
+            *above, last = name.rstrip("/").split("/")  # git ends the name of another repository with a slash
+            for part in above:
+                target = numbered(target / part, lambda spot: spot.is_dir() and not spot.is_symlink())
+            target = numbered(target / last, lambda spot: same_file(path, spot))
+            if os.path.lexists(target):
+                make_writable(path)
+                path.unlink()
+                return
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(path, target)
         try:
@@ -103,7 +117,7 @@ def set_aside(repo, names, folder) -> list:
         except OSError as exc:
             raise ValueError(f"cannot move {name}, which a command left behind, out of the project: {exc}") from exc
         moved.append(name)
-        remove_empty(path.parent, root)
+        remove_empty(path.parent, root, stay)
     return moved
 
 

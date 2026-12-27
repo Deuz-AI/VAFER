@@ -141,7 +141,7 @@ class WorkspaceTests(build.RepoCase):
         self.assertEqual(build.git(self.repo, "status", "--porcelain"), "")
         self.assertEqual(self.start()[0], 0)
         self.write(".vafer/build/prior/targeted/my-note.md", "preserve")
-        self.assertEqual(self.start()[0], 2)
+        self.assertEqual(self.start()[0], 0)  # no change of the project
         self.assertIn("my-note.md", build.git(self.repo, "status", "--porcelain", "-uall"))
 
     def test_do_not_hide_notes_or_replace_an_unknown_report(self):

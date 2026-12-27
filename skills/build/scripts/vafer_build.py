@@ -22,7 +22,7 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
       the shorter brief that judges it.
   gate <run> --tasks T1 [--message "..."] [--timeout 600]  or  gate <run> --blocked T1 [--reason "..."]
-      -> {ok, results, passed, failed, stray, left}. --blocked records a failed attempt without a test.
+      -> {ok, results, passed, failed, stray, left, kept}. --blocked records a failed attempt without a test.
       A gate that had to wait for another one and finds a new entry for its task prints that entry and runs nothing.
       While another git process holds the index, it waits five seconds and refuses then, without an attempt.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
@@ -34,10 +34,14 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       results: [{task, status, commit, cmd, exit, seconds, proof?, log, reason?, tail?, patch?}], tail
       being the last 30 log lines of a fail; exit 0 with no declared file changed is a fail. stray: undeclared changes.
       left: new files that no task declares and that the test or a commit hook left behind, five of them and how many
-      more there are. They were moved to logs/<id>-left/, and the gate went on. Such a file that was there before, or a
-      tracked file outside the task that the test changed, is a refusal.
+      more there are. They were moved to logs/<id>-left/, and the gate went on. A copy with other content that is there
+      already stays, the new one gets a number: notes.md.2. Such a file that was there before the gate is a refusal. So is
+      a tracked file outside the task that the test changed, or a .gitignore: then nothing is moved. A refusal after a
+      move names the files and the folder.
+      kept: edits that somebody made to files of the task while the test ran without the change or git committed, as
+      "<file> as git blob <id>". The gate put the tested version back; git cat-file blob <id> prints the edit.
       When a commit hook rewrites the task's files, as a formatter does, the test runs once more on them before the commit
-      counts. When git refuses the commit, the index is again what it was. The second failed attempt parks the task: its edits
+      counts, whether the hook stages them or not. When git refuses the commit, the index is again what it was. The second failed attempt parks the task: its edits
       move to logs/<id>-parked.patch, which git apply restores, and its files go back to HEAD.
   gate <run> --fix [--exempt "<reason>"] [--message "..."] [--timeout 1800]  or  gate <run> --fix --blocked [--reason "..."]
       -> the same object for the one correction after a current branch review with open points, recorded as task R1.
@@ -56,10 +60,10 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       running that a gate, package or start is at work, and as interrupted what a killed one left behind: {marker, task,
       files, next}. start, gate and package put its files back and give a commit it made its ledger entry.
   status <run>  -> {ok, line, done, failed, parked, skipped, suite, branch, base, head, commits, findings, dropped,
-      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, card}; to_fix: findings of severity high or
+      declined, result, reasons, to_fix, criteria, proof, patches, unrecorded, left, kept, card}; to_fix: findings of severity high or
       medium, criteria and tests judged met false and a failed suite, 0 once the correction was used or while a task
       is open; patches: {id: file} of the parked tasks and a failed correction;
-      left: {id or suite: files that its commands left behind}; unrecorded: commits since base that the gate did not
+      left: {id or suite: files that its commands left behind}; kept: as in gate, per id; unrecorded: commits since base that the gate did not
       make. A weak task needs an entry under proof in review.json.
       Exit 1 on FAIL or INCOMPLETE. Writes verify.json and card.md, the evidence for each requirement. A task is done
       when its test passed and its commit is in HEAD's history. Two failed attempts park the task.
@@ -76,7 +80,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1] / "verify" / "scripts")]
 from vafer_brief import cmd_brief
 from vafer_card import render
-from vafer_delivery import DIFF, at_work, changed, few, git, git_run, inspect_run, pending_reviews, record, tidy
+from vafer_delivery import DIFF, at_work, changed, few, git, git_run, inspect_run, owning_up, pending_reviews, record, survey, tidy
 from vafer_fix import cmd_fix, hunks, open_points, review_findings
 from vafer_gate import cmd_gate
 from vafer_lock import Refuse, alone
@@ -85,7 +89,7 @@ from vafer_proof import restore
 from vafer_run import (branch_of, checkout, current_inputs, is_ancestor, ledger, left_behind, load, next_task, patches, proofs,
                        task_groups, unrecorded)
 from vafer_verify import assess_build, read_record, run_cmd, save_report, test_result
-from vafer_workspace import FIX, check_fresh_build, output_dir, pending_inputs, prepare_output
+from vafer_workspace import FIX, check_fresh_build, output_dir, prepare_output
 
 START_WAIT = 600  # seconds for another command to end; gate and package have --timeout
 
@@ -131,7 +135,7 @@ def start(run, plan, repo, python):
     if any(git_run(repo, "var", who).returncode for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
         raise Refuse("git does not know who commits; set user.name and user.email with git config first")
     old = load(run) if (run / "run.json").is_file() else None
-    unfinished = changed(repo, pending_inputs(repo, run, plan, result["spec"]))
+    unfinished = changed(repo)
     if unfinished and not (old and (task := next_task(old, task_groups(run, old))) and set(unfinished) <= set(task["files"])):
         raise Refuse("working tree has uncommitted changes; commit or stash them first: " + ", ".join(unfinished[:10]))
     branch, created = branch_of(repo), False
@@ -175,10 +179,11 @@ def start(run, plan, repo, python):
                **estimate(left, result["mode"], len(pending), final=(left or done) and not verified)}
 
 def cmd_package(run: Path, timeout: int):
-    with checkout(run, timeout):
-        return package(run, timeout)
+    trace = {"left": [], "kept": []}
+    with checkout(run, timeout), owning_up(run, "suite", trace):
+        return package(run, timeout, trace["left"])
 
-def package(run, timeout):
+def package(run, timeout, left):
     state = load(run)
     repo, base = state["repo"], state["base"]
     head = git(repo, "rev-parse", "HEAD")
@@ -198,9 +203,9 @@ def package(run, timeout):
     review = run / "review.json"
     if review.is_file():
         review.replace(run / "review.previous.json")
-    before = changed(repo)
+    before, seen = changed(repo), survey(repo)
     code, seconds = run_cmd(state["suite"], repo, log, timeout)
-    left = tidy(repo, run, "suite", before)
+    tidy(repo, run, "suite", seen, left, before)
     lines = [x for x in read_text(log).splitlines() if x.strip()]
     suite = {"head": head, "after_head": git(repo, "rev-parse", "HEAD"), "fingerprint": state["fingerprint"],
              "before": before, "result": test_result(log, code), "cmd": state["suite"], "exit": code,
@@ -259,7 +264,8 @@ def cmd_status(run: Path):
     report = {**verdict, "line": line, "to_fix": len(points), "proof": proof, **groups, "patches": patches(run, state, saved),
         "unrecorded": unrecorded(state, history), "branch": state["branch"],
         "base": state["base"], "head": head, "commits": commits, "findings": findings, "dropped": dropped,
-        "declined": declined, "running": busy, "interrupted": cut, "left": {tid: few(names) for tid, names in left.items()}, "card": str(run / "card.md")}
+        "declined": declined, "running": busy, "interrupted": cut, "left": {tid: few(names) for tid, names in left.items()},
+        "kept": left_behind(history, "kept"), "card": str(run / "card.md")}
     prepare_output(run, tasks=state["tasks"])  # a run started by an older version does not ignore the card yet
     texts = criterion_texts(read_text(state["spec"]) if Path(state.get("spec") or "").is_file() else "")
     card = render(state, report, texts, review, history, len(testable))

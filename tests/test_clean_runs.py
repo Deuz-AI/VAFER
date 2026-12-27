@@ -259,7 +259,8 @@ class LeftBehind(LeftCase):
         self.begin_price()
         self.passes(*self.gate(), ["coverage/report.txt", "shots/deep/fail.png"])
         self.assertEqual(self.committed(), ["price.py", "tests/test_price.py"])
-        self.assertEqual(self.lying("T1"), {"coverage/report.txt": b"net 50\n", "shots/deep/fail.png": b"\x89PNG 50"})
+        self.assertEqual(self.lying("T1"), {"coverage/report.txt": b"net 40\n", "coverage/report.txt.2": b"net 50\n",
+                                            "shots/deep/fail.png": b"\x89PNG 50"})
         self.assert_gone("coverage", "shots")
         self.assertEqual(self.gate()[1].get("left"), ["coverage/report.txt", "shots/deep/fail.png"])  # the recorded answer
         self.build_one("T2", "src/t2.py")
@@ -307,7 +308,7 @@ class LeftBehind(LeftCase):
     def test_only_the_first_five_are_named(self):
         self.begin_price(TEST.replace("        if net", "        [leave(f'out/{n}.txt', b'') for n in range(7)]\n        if net"))
         self.passes(*self.gate(), ["coverage/report.txt", "out/0.txt", "out/1.txt", "out/2.txt", "out/3.txt", "and 4 more"])
-        self.assertEqual(len(self.lying("T1")), 9)
+        self.assertEqual(len(self.lying("T1")), 10)  # the report has two versions
         self.assertEqual(len(self.ledger()[0]["left"]), 9)
 
     def test_a_file_that_was_there_before_stops_the_gate(self):
@@ -340,13 +341,15 @@ class LeftBehind(LeftCase):
                 self.assertEqual((self.repo / name).read_bytes(), b"x")
                 self.assertEqual((self.repo / "price.py").read_text(encoding="utf-8"), NEW)
 
-    def test_a_copy_of_another_kind_is_replaced(self):
+    def test_a_copy_of_another_kind_stays(self):
         self.begin_price()
         for name in ("coverage", "shots/deep/fail.png/old.txt"):
             self.write((self.run / "logs/T1-left" / name).relative_to(self.repo), "older")
         (self.run / "logs/T1-left/coverage").chmod(0o444)
         self.passes(*self.gate(), ["coverage/report.txt", "shots/deep/fail.png"])
-        self.assertEqual(self.lying("T1"), {"coverage/report.txt": b"net 50\n", "shots/deep/fail.png": b"\x89PNG 50"})
+        self.assertEqual(self.lying("T1"), {
+            "coverage": b"older", "coverage.2/report.txt": b"net 40\n", "coverage.2/report.txt.2": b"net 50\n",
+            "shots/deep/fail.png/old.txt": b"older", "shots/deep/fail.png.2": b"\x89PNG 50"})
 
     def test_a_file_that_cannot_be_moved_is_named(self):
         self.begin_price()
@@ -388,7 +391,6 @@ class HooksThatLeaveSomething(LeftCase):
         self.small(build.block("T1", files=files), build.block("T2"))
         self.hook(hook)
         self.write("src/a.py", "a=1\n")
-        self.tested = (self.repo / "src/a.py").read_bytes()
 
     def test_a_cache_file_is_moved(self):
         self.prepare("echo cache > .eslintcache\n")
@@ -397,12 +399,11 @@ class HooksThatLeaveSomething(LeftCase):
         self.write("src/t2.py", "x = 1\n")
         self.passes(*self.gate("T2"), [".eslintcache"], "T2")
 
-    def test_a_rewritten_file_that_was_not_staged_goes_back(self):
+    def test_a_rewritten_file_that_was_not_staged_is_tested_and_committed(self):
         self.prepare("if [ -e src/a.py ]; then echo 'a = 1' > src/a.py; echo 'b = 1' > src/b.py; fi\n")
         self.passes(*self.gate(), [])
-        self.assertEqual((build.git(self.repo, "show", "HEAD:src/a.py"), self.committed()), ("a=1", ["src/a.py"]))
-        self.assertEqual((self.repo / "src/a.py").read_bytes(), self.tested)
-        self.assert_gone("src/b.py")
+        self.assertEqual((build.git(self.repo, "show", "HEAD:src/a.py"), self.committed()), ("a = 1", ["src/a.py", "src/b.py"]))
+        self.assertEqual((self.repo / "src/a.py").read_bytes(), b"a = 1\n")
         self.assertEqual(self.ledger()[0]["commit"], build.git(self.repo, "rev-parse", "HEAD"))
         self.write("src/t2.py", "x = 1\n")
         self.assertEqual(self.gate("T2")[1].get("passed"), ["T2"])

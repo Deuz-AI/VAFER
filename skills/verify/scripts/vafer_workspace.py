@@ -96,9 +96,3 @@ def prepare_output(run, scope=None, tasks=()):
         return
     with ignore.open("x", encoding="utf-8", newline="\n") as fh:
         fh.writelines("/" + name + "\n" for name in names)
-
-
-def pending_inputs(repo, run, plan, spec):
-    """Allow only the requested untracked plan and spec, never tracked edits."""
-    return {p.relative_to(repo).as_posix() for p in (Path(plan).resolve(), Path(spec).resolve() if spec else None)
-            if p and p.parent == run and p.name in ("plan.md", "spec.md")}
