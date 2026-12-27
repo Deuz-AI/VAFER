@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use when reviewing a patch, checking a risky task or assessing code quality against requirements (kod incele, değişikliği değerlendir).
+description: Use when reviewing a patch, commit or risky task against its requirements, or when review comments arrived and need checking and answers (kod incele, değişikliği değerlendir, PR yorumları geldi).
 ---
 
 # VAFER · Kod İncelemesi

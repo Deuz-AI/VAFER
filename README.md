@@ -77,12 +77,12 @@ Use `/vafer:…` in Claude Code or `$vafer:…` in this Codex checkout. Pick any
 | [`vafer:research`](skills/research/SKILL.md) | `/vafer:research <question>` | A cited answer or a report with saved sources and checks for numbers, dates and quotes. |
 | [`vafer:deep-research`](skills/deep-research/SKILL.md) | `/vafer:deep-research <question>` | A long report with a coverage map, conflicting evidence and source checks. |
 | [`vafer:brainstorm`](skills/brainstorm/SKILL.md) | `/vafer:brainstorm <topic>` | Ranked concepts, tradeoffs and promising long shots. |
-| [`vafer:design`](skills/design/SKILL.md) | `/vafer:design <feature>` | A decision and a spec with testable acceptance criteria. |
+| [`vafer:design`](skills/design/SKILL.md) | `/vafer:design <feature>` | A proposed design with at most three decisions for you, then a spec with testable acceptance criteria. |
 | [`vafer:plan`](skills/plan/SKILL.md) | `/vafer:plan <change>` | A checked task list with files, interfaces, dependencies and tests. |
 | [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a tested commit for each task and a card with the evidence. Up to three tasks are built in your session, larger plans by a workflow. |
 | [`vafer:debug`](skills/debug/SKILL.md) | `/vafer:debug <failure>` | Evidence for the cause. Ask for a fix to include a regression test and a correction. |
 | [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with logs or a delivery check for a Build run. |
-| [`vafer:review`](skills/review/SKILL.md) | `/vafer:review <run>` | Review a change. |
+| [`vafer:review`](skills/review/SKILL.md) | `/vafer:review <run>` | Findings with file, line and evidence, or a checked answer to each of the review comments you received. |
 | [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | What is left and what VAFER did. After PASS, the choice to merge, open a pull request or keep the branch. |
 | [`vafer:eval`](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | A controlled comparison of prompt versions on frozen inputs, with an estimate before launch. |
 
@@ -203,10 +203,10 @@ Old plans without numbered acceptance criteria still work. A named spec must exi
 vafer:research        plan → researchers → settle conflicts → gap wave → one editor per section → script builds the report → check
 vafer:deep-research   plan → 8 researchers at once, each with an editor → script builds the report and evidence → writer → check
 vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator groups → 3 judges → script ranks → concept cards
-vafer:design          read the project → resolve choices → write a spec and acceptance criteria
+vafer:design          read the project → propose a design → you settle what is hard to undo → write a spec and acceptance criteria
 vafer:plan            read the code → map the files → cut the tasks → lint → one fresh reader → you approve
 vafer:build           start → one task at a time: test first, code, gate commits → second reader for high risk → review the branch → fix once → verify
-vafer:review          read commit → inspect assertions and evidence → report findings
+vafer:review          read the change → check requirements, callers and tests → report findings; for received comments: check each claim → fix or answer with evidence
 vafer:finish          show what is left and what happened → after PASS ask once: merge, pull request or keep
 vafer:debug           reproduce → test a hypothesis → regression test and fix when requested → verify
 vafer:verify          check Build evidence or run scoped tests → write verify.json
@@ -397,5 +397,5 @@ VAFER is released by Deuz-AI under the [MIT License](LICENSE).
 <br>
 
 <div align="center">
-<sub>vafer 0.9.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.1.0 · plan 0.3.0 · build 0.3.0 · debug 0.1.0 · verify 0.2.0 · eval 0.3.2 · review 0.1.0 · finish 0.2.0</sub>
+<sub>vafer 0.9.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.2.0 · plan 0.3.0 · build 0.3.0 · debug 0.1.0 · verify 0.2.0 · eval 0.3.2 · review 0.2.0 · finish 0.2.0</sub>
 </div>

@@ -1,4 +1,4 @@
 interface:
   display_name: "VAFER · Kod İncelemesi"
-  short_description: "Değişikliği gereksinimlere ve testlere göre incele"
+  short_description: "Değişikliği incele ya da gelen yorumları doğrula"
   default_prompt: "$vafer:review Son değişikliği incele ve bulguları kanıtlarıyla sırala."
