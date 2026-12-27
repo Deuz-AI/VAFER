@@ -172,7 +172,7 @@ class PluginTests(unittest.TestCase):
     def test_plugin_manifest(self):
         plugin = self.manifest("plugin.json")
         self.assertEqual(plugin["name"], "vafer")
-        self.assertNotIn("license", plugin)  # the repository has no LICENSE file
+        self.assertEqual(plugin["license"], "MIT")  # matches the LICENSE file at the root
         self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
         footer = (REPOSITORY / "README.md").read_text(encoding="utf-8").rsplit("<sub>", 1)[1].split("</sub>")[0]
         self.assertIn(f"vafer {plugin['version']}", footer)

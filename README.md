@@ -366,6 +366,10 @@ The tests run offline. The four workflow tests need Node, and the build tests ne
 
 </details>
 
+## License
+
+VAFER is released by Deuz-AI under the [MIT License](LICENSE).
+
 <br>
 
 <div align="center">

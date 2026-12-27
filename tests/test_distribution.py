@@ -50,6 +50,17 @@ class Distribution(unittest.TestCase):
             with self.assertRaises(ValueError):
                 package.verify(bundle)
 
+    def test_package_carries_the_licence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "package/.source"
+            package.build(source.parent)
+            with self.subTest("licence text"):
+                self.assertTrue((source / "LICENSE").is_file(), "package has no .source/LICENSE")
+                self.assertIn("MIT License", (source / "LICENSE").read_text("utf-8"))
+            with self.subTest("manifest"):
+                manifest = json.loads((source / ".claude-plugin/plugin.json").read_text("utf-8"))
+                self.assertEqual(manifest.get("license"), "MIT")
+
     def test_tag_and_catalog_must_match_even_before_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "bad"
