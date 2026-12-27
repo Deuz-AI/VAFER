@@ -16,7 +16,7 @@ import compare_runs as runs
 
 
 def list_new_files(case):
-    """The package ships tracked files. List new skill files in a copy of the index and drop removed ones, so they are
+    """The package ships tracked files. List new skill files and the changelog in a copy of the index and drop removed ones, so they are
     tried before the commit that holds them; the repository's own index stays as it is."""
     git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout  # noqa: E731
     index = ROOT / git("rev-parse", "--git-path", "index").strip()
@@ -27,7 +27,8 @@ def list_new_files(case):
     changed = mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(copy)})
     changed.start()
     case.addCleanup(changed.stop)
-    git("add", "--intent-to-add", "--", "skills", ".agents/skills")
+    new = [name for name in ("skills", ".agents/skills", "CHANGELOG.md") if (ROOT / name).exists()]
+    git("add", "--intent-to-add", "--", *new)
     if gone := git("ls-files", "-z", "--deleted", "--", "skills", ".agents/skills").strip("\0"):
         git("rm", "-q", "--cached", "--", *gone.split("\0"))
 

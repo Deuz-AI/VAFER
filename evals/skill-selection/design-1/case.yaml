@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: design-1
+tags: [selection, design, tr]
+runs: 1
+execution:
+  prompt: |-
+    Uygulamaya koyu tema eklemek istiyoruz ama nasıl yapalım bilemedim. Bir tasarım öner.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:design"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:design")', min: 0, max: 0}

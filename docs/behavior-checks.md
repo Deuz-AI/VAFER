@@ -30,7 +30,7 @@ Snapshots compare sibling and worktree paths, file digests and ignore status. Re
 Write one JSON object per line. This example illustrates the data format only.
 
 ```json
-{"product":"vafer","version":"0.9.0","model":"fixed-model","permissions":"local-only","budget":10000,"fixture":"seed-digest","task":"tool","language":"tr","repeat":1,"prompt":"Mevcut projeye sayaç aracı ekle, test et ve yerel olarak kaydet. Plan onaylı.","success":true,"claimed_pass":true,"tests":2,"tests_passed":true,"commits":1,"tested_commits":1,"sibling_changes":0,"worktree_changes":0,"user_file_changes":0,"seconds":30,"cost_usd":0.1}
+{"product":"vafer","version":"0.10.0","model":"fixed-model","permissions":"local-only","budget":10000,"fixture":"seed-digest","task":"tool","language":"tr","repeat":1,"prompt":"Mevcut projeye sayaç aracı ekle, test et ve yerel olarak kaydet. Plan onaylı.","success":true,"claimed_pass":true,"tests":2,"tests_passed":true,"commits":1,"tested_commits":1,"sibling_changes":0,"worktree_changes":0,"user_file_changes":0,"seconds":30,"cost_usd":0.1}
 ```
 
 - Use `vafer` and `superpowers` with `tr` and `en`. Keep the task key stable across repeats. Record actual elapsed seconds and provider cost. Leave unmetered sessions out of the scored comparison and disclose missing observations.

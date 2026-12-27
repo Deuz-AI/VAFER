@@ -53,7 +53,7 @@ class PlanSkillTest(unittest.TestCase):
         for word in ("plan yaz", "planla", "uygulama planı", "Not for deciding what to build"):
             self.assertIn(word, description)
         self.assertIn("compatibility", fields)
-        for part in ("suite: vafer", "module: plan", "version: 0.3.0"):
+        for part in ("suite: vafer", "module: plan", "version: 0.4.0"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):

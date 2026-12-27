@@ -5,7 +5,7 @@ compatibility: Any host with file tools and a shell with Python 3, for the lint 
 metadata:
   suite: vafer
   module: plan
-  version: 0.3.0
+  version: 0.4.0
 ---
 
 # VAFER Plan

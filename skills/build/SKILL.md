@@ -5,7 +5,7 @@ compatibility: A git repository, git and a shell with Python 3. Plans of four or
 metadata:
   suite: vafer
   module: build
-  version: 0.3.0
+  version: 0.4.0
 ---
 
 # VAFER Build

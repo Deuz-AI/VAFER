@@ -5,7 +5,7 @@ compatibility: A session with project files and a shell for reproducing the issu
 metadata:
   suite: vafer
   module: debug
-  version: 0.1.0
+  version: 0.2.0
 ---
 
 # VAFER Debug

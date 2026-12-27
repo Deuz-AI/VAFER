@@ -18,8 +18,8 @@ class SessionSkills(unittest.TestCase):
                 self.assertNotIn("Workflow(", skill)
                 self.assertNotIn("superpowers:", skill.lower())
                 self.assertLessEqual(len(body(name).split()), 600)
-        for name in ("plan", "build"):
-            self.assertIn("version: 0.3.0", (ROOT / name / "SKILL.md").read_text(encoding="utf-8"))
+        for name, version in (("plan", "0.4.0"), ("build", "0.4.0"), ("verify", "0.3.0"), ("debug", "0.2.0")):
+            self.assertIn(f"version: {version}\n", (ROOT / name / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_design_hands_off_after_writing_observable_outcomes(self):
         design = body("design")

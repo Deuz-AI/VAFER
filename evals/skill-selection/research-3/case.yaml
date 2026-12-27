@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: research-3
+tags: [selection, research, en]
+runs: 1
+execution:
+  prompt: |-
+    Which open-source vector databases shipped a major release in the last six months, and how do they compare on license and hosting? Cite your sources.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:(deep-)?research"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:(deep-)?research")', min: 0, max: 0}

@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: review-3
+tags: [selection, review, en]
+runs: 1
+context: {scaffold_script: project.sh}
+execution:
+  prompt: |-
+    Does the last commit really do what spec.md asks for? Rank whatever you find by severity and leave the code alone.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:review"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:review")', min: 0, max: 0}

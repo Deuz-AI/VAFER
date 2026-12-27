@@ -5,7 +5,7 @@
 
 <div align="center">
 
-**VAFER 0.9.0** · Claude Code · Codex preview
+**VAFER 0.10.0** · Claude Code · Codex preview
 
 [Install](#install) · [Eleven skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
 
@@ -13,11 +13,15 @@
 
 VAFER takes a feature from an idea to tested code. Follow a requirement from the spec to a task, a commit and a test result. For research, trace a claim to a saved copy of its source.
 
-## What changed in 0.9
+## New in 0.10
 
-VAFER works in the current checkout. A feature branch does not need an extra folder. No sibling checkout, cloned project or copied environment is implicit. Ask for isolation explicitly and include the intended location in the plan. Independent readers can work in parallel. Only one task writes to a checkout at a time.
+- A task's test runs once more without the change. If it still passes, nothing is committed.
+- Plans of up to three tasks are built in your session. A larger plan needs one agent per task and two more.
+- Each run gets a card that shows the task, commit, test evidence and review behind every requirement.
+- vafer:finish asks after PASS whether to merge, open a pull request or keep the branch, and explains what a run did. vafer:design answers with a proposal, and vafer:review also checks comments you received.
+- VAFER works in the current checkout, by the rules on [one page](skills/build/references/workspace.md).
 
-Workflow progress shows a goal, an action and a task title. Turkish examples include `Plandan Teslime · CSV dışa aktarımı`, `T1 · Uygula · Başlık satırını ekle` and `T1 · Testleri çalıştır`. Research labels use section titles. Evaluation labels hide the prompt version. Claude's static phase headings use English. Codex uses the same vocabulary in its skill selector and progress messages.
+The [changelog](CHANGELOG.md) has the details and the steps for upgrading.
 
 ## Try it in your own words
 
@@ -60,7 +64,7 @@ python scripts/package_codex.py .vafer/codex-package
 python scripts/package_codex.py .vafer/codex-package --verify
 ```
 
-For a release, add `--tag v0.9.0` to the first command on a clean checkout at that tag. Back up any previous installation outside the skill search path. Copy the full package, including its hidden `.source` folder, to `<Codex skills directory>/vafer`. Verify the installed folder with the second command and start a new session. The selected project remains the working directory. See the [paired product checks](docs/behavior-checks.md) for the release scenarios.
+For a release, add `--tag v0.10.0` to the first command on a clean checkout at that tag. Back up any previous installation outside the skill search path. Copy the full package, including its hidden `.source` folder, to `<Codex skills directory>/vafer`. Verify the installed folder with the second command and start a new session. The selected project remains the working directory. See the [paired product checks](docs/behavior-checks.md) for the release scenarios.
 
 ### Automatic use
 
@@ -187,17 +191,7 @@ A run that executed no test is INCOMPLETE too, even on exit zero: none was found
 
 </details>
 
-### Upgrading to 0.9
-
-Use `.vafer/build/<run>` for Build. Standalone verification uses `.vafer/build/<run>/targeted` or `.vafer/build/<run>/full`. Old custom output locations remain untouched. Read their records before preparing a new plan. A parked task cannot be tried a third time in the same run. Use its patch as a start for a new plan. Cargo runs with no executed tests are incomplete even on exit zero.
-
 Set `Risk: high` for sensitive tasks independently of effort. Run the gate, which logs how the test fails without the change, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
-
-vafer:finish closes a run and explains it. It first shows the state of the run, with uncommitted files, other worktrees and the recorded VAFER actions. After PASS you choose to merge into the branch the run left, open a pull request with the card as its text, or keep the branch. It deletes nothing on its own, and the run branch stays after a merge. The rules on folders are in [Where VAFER works](skills/build/references/workspace.md). Historical activity outside VAFER may be unknown. For an external research report, `build --share` writes a separate copy with local source paths withheld. Check the text for private data before sharing.
-
-### Upgrading from 0.7
-
-Old plans without numbered acceptance criteria still work. A named spec must exist. A run from an older version has no input fingerprint. Start a fresh folder with a plan for the remaining work if the fingerprint is missing or the plan or spec changes. Never reuse earlier task records for changed inputs.
 
 ## How they work
 
@@ -333,7 +327,7 @@ The times and the vafer:eval agent counts are estimates for the current versions
 |---|---|
 | `fetch <run> <url>...` | The same snapshots, downloaded in parallel with a 45-second limit per page. It reads PDFs through pypdf when `pdftotext` is missing, and saves a failed page as `.failed` so it is never read as a source. |
 | `lint <run> <id>` | Runs the figure, quote and citation checks on one section draft. |
-| `build <run>` | Merges `front.md`, the section drafts and `back.md` into `report.md` with one citation numbering and one sources list. `--complete` leaves out drafts that were cut off. It warns when the dispute table has more than 8 rows. |
+| `build <run>` | Merges `front.md`, the section drafts and `back.md` into `report.md` with one citation numbering and one sources list. `--complete` leaves out drafts that were cut off. It warns when the dispute table has more than 8 rows. `--share` writes a separate copy with local source paths withheld. |
 | `evidence <run>` | Writes `evidence.md` (coverage and the conflict ledger) from the `Row:` and `Conflict:` lines of the notes. |
 | `check <run>` | Runs the report check, answers the flags of claims already marked † and prints the flags still open, and any figure that is firm in the summary but hedged in the body. |
 
@@ -370,6 +364,7 @@ The scripts need only Python's standard library. pypdf is used for PDFs when it 
 
 ```text
 AGENTS.md                Codex routing guidance
+CHANGELOG.md             what changed and how to upgrade
 .agents/skills/          eleven Codex entry points
 .claude-plugin/          plugin.json · marketplace.json
 hooks/                   hooks.json · routing.md, the note the SessionStart hook prints
@@ -386,12 +381,13 @@ skills/
   finish/                SKILL.md
   eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py
 tests/                   python -m unittest discover -s tests
+evals/                   prompts that check which skill opens
 docs/research/           the research behind the design
 docs/history/            evaluation records
 docs/artwork/            Three.js scene, animation and static cover
 ```
 
-The tests run offline. The four workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
+The tests run offline. The [skill-selection prompts](evals/README.md) are optional and paid. The four workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
 
 </details>
 
@@ -402,5 +398,5 @@ VAFER is released by Deuz-AI under the [MIT License](LICENSE).
 <br>
 
 <div align="center">
-<sub>vafer 0.9.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.2.0 · plan 0.3.0 · build 0.3.0 · debug 0.1.0 · verify 0.2.0 · eval 0.3.2 · review 0.2.0 · finish 0.2.0</sub>
+<sub>vafer 0.10.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.2.0 · plan 0.4.0 · build 0.4.0 · debug 0.2.0 · verify 0.3.0 · eval 0.3.2 · review 0.2.0 · finish 0.2.0</sub>
 </div>

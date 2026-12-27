@@ -5,7 +5,7 @@ compatibility: Python 3 and a shell with project test tools. Build verification 
 metadata:
   suite: vafer
   module: verify
-  version: 0.2.0
+  version: 0.3.0
 ---
 
 # VAFER Verify

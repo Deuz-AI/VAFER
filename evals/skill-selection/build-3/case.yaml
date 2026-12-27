@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: build-3
+tags: [selection, build, en]
+runs: 1
+context: {scaffold_script: project.sh}
+execution:
+  prompt: |-
+    The plan in plan.md has been reviewed and approved. Go ahead and get it done, tests passing, one commit per task.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:build"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:build")', min: 0, max: 0}

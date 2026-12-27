@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: debug-3
+tags: [selection, debug, en]
+runs: 1
+context: {scaffold_script: project.sh}
+execution:
+  prompt: |-
+    The tests in this project have been failing since yesterday (python -m unittest discover -s tests) and I can't see why. Track down the root cause.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:debug"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:debug")', min: 0, max: 0}
