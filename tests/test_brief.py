@@ -586,6 +586,73 @@ class MessageTest(BriefCase):
                 self.assertIn(part, text, name)
 
 
+BOT, SIGNED = "Co-Authored-By: Bot ş <bot@example.invalid>", "Signed-off-by: VAFER Test <test@example.invalid>"
+
+
+class TrailerTest(BriefCase):
+    def begin_with(self, *lines):
+        self.small(build.block("T1"), build.block("T2"), build.block("T3"))
+        return self.resume(*lines)
+
+    def resume(self, *lines):
+        code, out = self.start((self.run / "plan.md").read_text(encoding="utf-8"), *(x for line in lines for x in ("--trailer", line)))
+        self.assertEqual(code, 0, out)
+
+    def assert_message(self, subject, *lines):
+        """The subject, an empty line and the trailers are the whole message, and git knows them as trailers."""
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%B"), "\n".join([subject, "", *lines]).strip())
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%(trailers)").splitlines(), list(lines))
+
+    def test_a_task_commit_ends_with_every_trailer_in_its_order(self):
+        self.begin_with(SIGNED, BOT + "  ")
+        self.assertEqual(json.loads((self.run / "run.json").read_text(encoding="utf-8"))["trailers"], [SIGNED, BOT])
+        self.build_one()
+        self.assert_message("T1: Step", SIGNED, BOT)
+        self.hook("sed -i 's/=2/ = 2/' src/t2.py && git add src/t2.py\n")  # a formatter
+        self.write("src/t2.py", "x=2\n")
+        code, out = self.gate("T2", "--message", "feat(export): write the header row")
+        self.assertEqual((code, out.get("passed")), (0, ["T2"]), out)
+        self.assertEqual(build.git(self.repo, "show", "HEAD:src/t2.py"), "x = 2")
+        self.assert_message("feat(export): write the header row", SIGNED, BOT)
+
+    def test_a_resume_keeps_the_trailers_or_replaces_them(self):
+        self.begin_with(SIGNED, BOT)
+        self.resume()
+        self.build_one()
+        self.assert_message("T1: Step", SIGNED, BOT)
+        self.write("src/t2.py", "x = 1\n")  # the edits of the next task are no obstacle
+        self.resume(BOT)
+        self.build_one("T2", "src/t2.py")
+        self.assert_message("T2: Step", BOT)
+        path = self.run / "run.json"  # of a version that knew no trailers
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items() if k != "trailers"}), encoding="utf-8")
+        self.build_one("T3", "src/t3.py")
+        self.assert_message("T3: Step")
+
+    def test_a_malformed_trailer_is_refused_before_anything_changes(self):
+        bad = ("", "no colon", "Token:", "Token: ", "Token:value", ": value", "Two words: x", "Tokén: x", "A: b\nC: d", "A: b\n",
+               *(f"Token: a{mark}b" for mark in '"`$\\'))
+        text = build.plan(build.block("T1"))
+        for value in bad:
+            with self.subTest(value):
+                code, out = self.start(text, "--trailer", BOT, "--trailer", value)
+                self.assertEqual((code, "--trailer" in out.get("error", "")), (2, True), out)
+                self.assertEqual([p.name for p in self.run.iterdir()], ["plan.md"])
+                self.assertEqual(build.git(self.repo, "branch", "--format=%(refname:short)"), "main")
+        self.assertEqual(self.start(text, "--trailer", BOT)[0], 0)
+        before = (self.run / "run.json").read_bytes()
+        self.assertEqual(self.start(text, "--trailer", "no colon")[0], 2)
+        self.assertEqual((self.run / "run.json").read_bytes(), before)
+
+    def test_a_message_of_two_lines_names_the_trailer_option(self):
+        self.begin_with()
+        self.write("src/t1.py", "x = 1\n")
+        code, out = self.gate("T1", "--message", f"feat: a\n\n{BOT}")
+        self.assertEqual((code, "start --trailer" in out["error"], "run start again" in out["error"]), (2, True, True), out)
+        self.assertNotIn("--trailer", self.gate("T1", "--message", " ")[1]["error"])
+        self.assertFalse((self.run / "ledger.jsonl").exists())
+
+
 class HandMadeCommitTest(BriefCase):
     def test_status_and_card_name_it_and_keep_the_verdict(self):
         self.small(build.block("T1"))

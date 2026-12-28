@@ -54,6 +54,8 @@ def made_meanwhile(tid, seen, history):
 
 
 def check_message(message, blocked):
+    if message and len(message.splitlines()) > 1:
+        raise Refuse("--message takes one line. Lines for the end of every commit belong to start --trailer; run start again with it")
     if message is not None and (blocked or not message.strip() or message.splitlines() != [message]):
         raise Refuse("--message needs one line of text, and a commit to make")
 
@@ -179,6 +181,8 @@ def commit_task(run, state, task, timeout, log, before, trace, entry):
     when the hook changes files outside the task. A new file of its own is moved aside."""
     repo, names, head = state["repo"], list(dict.fromkeys(task["files"])), before[0]
     message = task.get("message") or f"{task['id']}: {task['title']}"
+    if state.get("trailers"):
+        message += "\n\n" + "\n".join(state["trailers"])
 
     def ready(tree):
         hold(state, task, before, "between the test and the commit")

@@ -9,7 +9,7 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       tasks: [{id, title, files, needs, consumes, produces, covers, run, proof, risk, effort, do}] in plan order, which
       is build order; flags: [{kind, task, detail}]; mode: session for up to three tasks, workflow for more.
       est_agents: the review and one per high-risk task; in a workflow also the start and one per task.
-  start <run> <plan.md> <repo> [--python python]  -> the lint fields plus {run, repo, branch, created_branch, base, done,
+  start <run> <plan.md> <repo> [--python python] [--trailer "Token: value"]  -> the lint fields plus {run, repo, branch, created_branch, base, done,
       verified, parked, held, retrying, unfinished, pending_reviews, waiting, rejected}. tasks and the estimates cover
       only what is still to build, as {id, title, files, needs, risk, effort}; mode belongs to the whole plan. held: the
       files of parked tasks, which no other task may touch. waiting: the tasks of pending_reviews with the same fields.
@@ -20,7 +20,9 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       <run>/ledger.jsonl. A resume accepts changed files when all of them belong to
       the next task to build, and names them in unfinished. For the edits of a correction that was cut off it refuses
       and names the brief command that goes on with it. --python is the launcher in the commands that a brief
-      prints; a resume keeps it.
+      prints; a resume keeps it. --trailer is a line for the end of every commit that the gate makes, such as
+      Co-Authored-By: Name <mail>. Give it once for each line. A resume keeps the lines, or replaces all of them when it
+      has the option. A line holds no double quote, backtick, dollar sign or backslash.
   brief <run> implement|check|review|fix [--task T1]  -> the instructions for that role as Markdown, from ../briefs.
       It changes no project file and refuses when the role has nothing to do now. After a correction, review prints
       the shorter brief that judges it. When logs/<id>-review.json says met false for the first commit of a high-risk
@@ -31,7 +33,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       A gate that had to wait for another one and finds a new entry for its task prints that entry and runs nothing.
       While another git process holds the index, it waits five seconds and refuses then, without an attempt.
       Runs one task in a clean checkout with only its own edits, logging into <run>/logs/<id>.log; on exit 0 commits only the task's declared
-      files as "<id>: <title>", or with the text after --message. A declared file that git ignores is a fail.
+      files as "<id>: <title>", or with the one line after --message, and ends the message with the trailers given to
+      start. A declared file that git ignores is a fail.
       Before the commit it runs the test again with the work files put back to HEAD
       (logs/<id>-removed.log): a pass there is a fail here. If that run breaks before an assertion, one more keeps the
       Python files but empties the functions the task added or changed (logs/<id>-emptied.log).
@@ -54,7 +57,8 @@ Every command but brief prints one JSON object on stdout. Exit 0 ok, 1 a check f
       -> the same object for the one correction after a current branch review with open points, recorded as task R1.
       It has two attempts, may change every file the plan declares and runs the Run lines of the tasks that declare a
       changed file one after the other, or the Suite line when that had failed at this HEAD, which then counts as the run without the
-      change. A pass is committed as "R1: Fix review findings", or with the text after --message.
+      change. A pass is committed as "R1: Fix review findings", or with the one line after --message, and with the
+      trailers given to start.
       After a first failure the edits stay in the tree and brief fix gives its reason. A second one is final: the edits move to logs/R1-parked.patch and the tree returns to HEAD.
       --blocked ends the correction at any point. After a failed attempt the entry repeats its reason and log, with the
       new reason as closed. When the correction has ended already, it prints the recorded result.
@@ -131,13 +135,22 @@ def launcher(text) -> str:
             return " ".join([f'"{path}"' if " " in path else path, *words[count:]])
     return " ".join(words)
 
-def cmd_start(run: Path, plan: Path, repo: Path, python=None):
+def trailer_lines(values) -> list:
+    """The lines for the end of every commit. They are typed in shell commands, so four characters stay out."""
+    for value in values:
+        if value.splitlines() != [value] or not re.fullmatch(r"""[A-Za-z0-9-]+: (?=.*\S)[^"`$\\]+""", value):
+            raise Refuse('--trailer needs one line such as "Co-Authored-By: Name <mail>", without double quotes, backticks, '
+                         f"dollar signs and backslashes, not {value!r}")
+    return [value.rstrip() for value in values]
+
+def cmd_start(run: Path, plan: Path, repo: Path, python=None, trailers=None):
+    trailers = trailer_lines(trailers) if trailers else None
     repo = repo.resolve()
     run = output_dir(repo, run)
     with alone(repo, START_WAIT):
-        return start(run, plan, repo, python)
+        return start(run, plan, repo, python, trailers)
 
-def start(run, plan, repo, python):
+def start(run, plan, repo, python, trailers):
     restore(repo, run)
     code, result = cmd_lint(plan, repo)
     if code:
@@ -179,6 +192,7 @@ def start(run, plan, repo, python):
     state = {"version": manifest.get("version", "unknown"),
              "repo": str(repo), "plan": str(plan.resolve()), "branch": branch, "from": left_branch, "base": base, "goal": result["goal"],
              "python": launcher(python or (old or {}).get("python")) or "python",
+             "trailers": trailers or (old or {}).get("trailers", []),
              **{k: result[k] for k in ("spec", "criteria", "fingerprint", "suite", "tasks")}}
     groups = task_groups(run, state)
     done, parked = groups["done"], groups["parked"]
@@ -327,6 +341,7 @@ def arguments() -> Parser:
         if name in ("gate", "package"):
             p.add_argument("--timeout", type=int, default=None if name == "gate" else 1800)
     sub.choices["start"].add_argument("--python")
+    sub.choices["start"].add_argument("--trailer", action="append")
     for option in ("--tasks", "--reason"):
         sub.choices["gate"].add_argument(option, default="")
     sub.choices["gate"].add_argument("--blocked", nargs="?", const="")
@@ -346,7 +361,7 @@ def main(argv=None) -> int:
             a.run = run_folder(a.run)
         code, out = {"doctor": lambda: inspect_run(a.run), "finish": lambda: inspect_run(a.run),
                      "lint": lambda: cmd_lint(a.plan),
-                     "start": lambda: cmd_start(a.run, a.plan, a.repo, a.python),
+                     "start": lambda: cmd_start(a.run, a.plan, a.repo, a.python, a.trailer),
                      "gate": lambda: gate(a),
                      "brief": lambda: (0, cmd_brief(a.run, a.role, a.task)),
                      "package": lambda: cmd_package(a.run, a.timeout), "status": lambda: cmd_status(a.run)}[a.cmd]()

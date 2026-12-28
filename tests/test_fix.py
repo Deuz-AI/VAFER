@@ -332,6 +332,22 @@ class FixGateTest(FixCase):
         code, out, _ = self.fix("--message", "fix: stop at zero")
         self.assertEqual((code, build.git(self.repo, "log", "-1", "--format=%s")), (0, "fix: stop at zero"), out)
 
+    def test_a_correction_ends_with_the_trailer_and_the_run_passes(self):
+        line = "Co-Authored-By: Bot <bot@example.invalid>"
+        self.ready()
+        code, out = self.start(plan(), "--trailer", line)
+        self.assertEqual(code, 0, out)
+        self.review(FINDING)
+        self.put(CORRECTION)
+        self.notes.write_text("solved: test_price\n", encoding="utf-8")
+        code, out, entry = self.fix("--message", "fix: no negative price")
+        self.assertEqual((code, out.get("passed")), (0, ["R1"]), out)
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%B"), f"fix: no negative price\n\n{line}")
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%(trailers)"), line)
+        self.package()
+        out = self.review()
+        self.assertEqual((out["result"], out["unrecorded"], out["head"]), ("PASS", [], entry["commit"]), out["reasons"])
+
     def test_a_hook_that_formats_the_correction(self):
         self.ready()
         self.review(FINDING)

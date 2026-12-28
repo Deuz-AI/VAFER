@@ -81,12 +81,12 @@ class Processes(build.RepoCase):
         child.kill()
         child.wait(LIMIT)
 
-    def begin_price(self, content=NEW, test=TEST, text=PLAN):
+    def begin_price(self, content=NEW, test=TEST, text=PLAN, options=()):
         """HEAD holds price.py; the task changes it and adds a test that waits."""
         self.write("price.py", OLD)
         build.git(self.repo, "add", "-A")
         build.git(self.repo, "commit", "-q", "-m", "before")
-        code, out = self.start(text)
+        code, out = self.start(text, *options)
         self.assertEqual(code, 0, out)
         self.head = build.git(self.repo, "rev-parse", "HEAD")
         self.write("price.py", content)
@@ -320,9 +320,9 @@ REWRITTEN = NEW.replace("p - 10", "p - 5 - 5")
 
 
 class DiedLate(Processes):
-    def die(self, pre="", at="post-commit"):
+    def die(self, pre="", at="post-commit", options=()):
         """A gate that is killed while a hook of its commit runs."""
-        self.begin_price()
+        self.begin_price(options=options)
         self.go("with", "without")
         if pre:
             self.hook("pre-commit", pre)
@@ -382,6 +382,21 @@ class DiedLate(Processes):
         self.assertEqual((self.repo / "price.py").read_text(encoding="utf-8"), REWRITTEN)
         self.assertEqual(self.gate()[1].get("passed"), ["T1"])
         self.assertEqual(build.git(self.repo, "show", "HEAD:price.py") + "\n", REWRITTEN)
+
+    def test_a_commit_with_a_trailer_is_recognized_after_the_gate_died(self):
+        line = "Co-Authored-By: Bot <bot@example.invalid>"
+        for pre in ("", FORMATS):  # its own commit gets its entry, one that a hook rewrote is known by its message
+            with self.subTest(pre):
+                self.again()
+                self.die(pre=pre, options=("--trailer", line))
+                commit, message = build.git(self.repo, "log", "-1", "--format=%H%n%B").split("\n", 1)
+                self.assertEqual(message, f"T1: Take ten off\n\n{line}")
+                self.assertEqual(json.loads(self.pending.read_text(encoding="utf-8"))["message"], message)
+                code, out = self.begin_again()
+                self.assertEqual((code, out.get("done"), self.names()), (0, [] if pre else ["T1"], []), out)
+                self.assertEqual(build.git(self.repo, "rev-parse", "HEAD"), self.head if pre else commit)
+                if not pre:
+                    self.assertEqual([(e["task"], e["status"], e["commit"]) for e in self.ledger()], [("T1", "pass", commit)])
 
     def test_a_commit_made_by_hand_keeps_its_place(self):
         for at, parent in (("post-commit", "HEAD~2"), ("pre-commit", "HEAD~1")):

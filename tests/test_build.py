@@ -239,10 +239,10 @@ class RepoCase(unittest.TestCase):
             code = vb.main([str(a) for a in args])
         return code, json.loads(buf.getvalue())
 
-    def start(self, text=THREE):
+    def start(self, text=THREE, *options):
         self.run.mkdir(parents=True, exist_ok=True)
         (self.run / "plan.md").write_text(text, encoding="utf-8")
-        return self.cli("start", self.run, self.run / "plan.md", self.repo)
+        return self.cli("start", self.run, self.run / "plan.md", self.repo, *options)
 
     def ledger(self):
         return [json.loads(line) for line in (self.run / "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
