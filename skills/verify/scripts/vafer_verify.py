@@ -190,9 +190,14 @@ def executed(output):
     return sum(counts) if counts else None
 
 
+def plain(output):
+    """The output without the control sequences of a terminal, such as colours and cursor moves."""
+    return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+
+
 def judge(output, code):
     """The result of a test command from its output and exit code. A runner can exit zero without running a single test."""
-    output = re.sub(r"\x1b\[[0-9;]*m", "", output).replace("\r\n", "\n")
+    output = plain(output).replace("\r\n", "\n")
     if code in (0, 5) and executed(output) == 0:
         return "INCOMPLETE"
     if re.search(r"^test result: .* [1-9]\d* failed;", output, re.M):  # cargo, inside a command that hides its exit code

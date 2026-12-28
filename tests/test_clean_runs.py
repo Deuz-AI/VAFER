@@ -14,6 +14,7 @@ from unittest import mock
 
 import test_brief as briefs
 import test_build as build
+import vafer_proof as proof
 import vafer_verify as verify
 
 setUpModule, tearDownModule = build.setUpModule, build.tearDownModule
@@ -36,8 +37,16 @@ DOTNET = "{}!  - Failed:     0, Passed:     {}, Skipped:     {}, Total:     {}, 
 GO_NONE, GO_NO_FILE, GO_RAN = ("ok  \texample\t0.002s [no tests to run]\n", "?   \texample\t[no test files]\n", "ok  \texample\t0.4s\n")
 PLAYWRIGHT = "\nRunning {} using {}\n\n{}"
 PLAYED = PLAYWRIGHT.format("5 tests", "3 workers", "  5 passed (3.2s)\n")
+CLEAR = "\x1b[1A\x1b[2K"  # the line reporter of Playwright goes up a line and clears it before it prints
+LINE_REPORTER = "\nRunning 3 tests using 1 worker\n\n" + "".join(
+    f"{CLEAR}[{n}/3] a.spec.ts:{line}:1 > {title}\n" for n, line, title in ((1, 3, "a"), (2, 4, "b"), (3, 5, "c"))) + CLEAR
 BUN = "bun test v1.2.0\n\n{}Ran {} tests across 1 files. [12.00ms]\n"
 OUTPUTS = {  # name: (output, exit code, result)
+    "playwright, line reporter, all skipped": (LINE_REPORTER + "  3 skipped\n", 0, "INCOMPLETE"),
+    "playwright, line reporter, all passed": (LINE_REPORTER + "  3 passed (1.2s)\n", 0, "PASS"),
+    "playwright, line reporter, one skipped": (LINE_REPORTER + "  1 skipped\n  2 passed (1.2s)\n", 0, "PASS"),
+    "playwright, line reporter, one failed": (
+        LINE_REPORTER + "  1 failed\n    a.spec.ts:3:1 > a\n  2 passed (1.2s)\n", 1, "FAIL"),
     "jest, filter without a match": (JEST_NONE, 0, "INCOMPLETE"),
     "jest, no file": ("No tests found, exiting with code 0\n", 0, "INCOMPLETE"),
     "jest, one test": (JEST_ONE, 0, "PASS"),
@@ -143,6 +152,13 @@ class RunsWithoutATest(unittest.TestCase):
                     with self.subTest(name, end=end):
                         log.write_bytes(("$ the command\n" + output.replace("\n", end)).encode("utf-8"))
                         self.assertEqual(verify.test_result(log, code), result)
+
+    def test_a_reason_without_control_sequences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "x.log"
+            log.write_bytes(f"$ the command\n{CLEAR}\x1b[31mError: expect(received).toBe(expected)\x1b[39m\n".encode("utf-8"))
+            self.assertEqual(proof.verdict(log, 1, 0.5), {"result": "proven", "exit": 1, "seconds": 0.5,
+                                                          "reason": "Error: expect(received).toBe(expected)"})
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_a_real_run_of_node(self):

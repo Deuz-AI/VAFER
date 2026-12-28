@@ -21,12 +21,11 @@ from vafer_delivery import (DIFF, MARKER, changed, git, git_run, listed, project
                             write_whole)
 from vafer_lock import await_index
 from vafer_plan import exempt_reason, read_text
-from vafer_verify import patient, read_record, remove_empty, run_cmd, test_result
+from vafer_verify import patient, plain, read_record, remove_empty, run_cmd, test_result
 from vafer_workspace import FIX, prepare_output
 
 TEST_FOLDERS = {"test", "tests", "__tests__", "testdata"}
 TEST_NAME = re.compile(r"test_.*\..*|.*_test\..*|.*\.test\..*|.*\.spec\..*|.*_spec\..*|conftest\.py|.*Tests?\.[^.]+")
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # What test runners print for an assertion that failed; a source line in a traceback that only names the class is not one.
 ASSERTION = re.compile(r"""^FAIL:\ .* | ^\s*---\ FAIL:\ .* | ^E\s+assert\b.*
     | ^.*(?<!except\ )\bAssertion(?:Failed)?Error(?=\s*(?:[:\[]|$|at\b)).* | ^.*\bERR_ASSERTION\b.*
@@ -303,7 +302,7 @@ def verdict(log, code, seconds) -> dict:
         return say("vacuous", VACUOUS)
     if outcome == "INCOMPLETE":
         return say("weak", "no tests ran without the change")
-    output = ANSI.sub("", read_text(log).replace("\r\n", "\n").partition("\n")[2])  # the first line is the command
+    output = plain(read_text(log).replace("\r\n", "\n").partition("\n")[2])  # the first line is the command
     if found := ASSERTION.findall(output):  # unittest prints the test's name first, then what differed
         return say("proven", one_line(min(found, key=lambda line: line.startswith("FAIL: "))))
     errors = MISSING.findall(output) or ERROR.findall(output) or [x for x in output.splitlines() if x.strip()]
@@ -389,7 +388,7 @@ def emptied_verdict(weak, names, log, code, seconds) -> dict:
     if outcome == "PASS":
         return say("vacuous", f"the test passes with {who} emptied, so it proves nothing: assert what they return or change")
     if outcome == "FAIL":
-        command, _, output = ANSI.sub("", read_text(log).replace("\r\n", "\n")).partition("\n")
+        command, _, output = plain(read_text(log).replace("\r\n", "\n")).partition("\n")
         ran = RAN.search(output)
         # an assertion can also fail while the module loads: then unittest reports no test, or a load failure
         loaded = re.search(r"^FAIL: ", output, re.M) or not UNLOADED.search(output) and (ran or "unittest" not in command)
