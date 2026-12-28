@@ -1,6 +1,6 @@
 # The VAFER cover
 
-Nine beveled plates form the V, one per skill. The [Three.js scene](index.html) uses a custom shader for the reflections and a fixed star field behind three orbits.
+Nine beveled plates form the V. The [Three.js scene](index.html) uses a custom shader for the reflections and a fixed star field behind three orbits.
 
 ![VAFER 3D cover](poster.webp)
 

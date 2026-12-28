@@ -33,6 +33,11 @@ Build checks that every test really notices its change, and needs far fewer agen
 - [`evals/`](evals/README.md) holds 39 prompts in Turkish and English that test whether the right skill opens.
 - **verify** leaves no folder behind when you only want to know whether a command passes. Ask for a record to keep the log.
 
+### Measured
+
+- On three jobs in Turkish and English, VAFER and superpowers 7.1.0 passed the same hidden tests. VAFER was faster and cheaper on a new feature, and slower and more expensive on a small tool. The [record](docs/history/v0.10.0-comparison.md) lists every session and the limits.
+- All 39 prompts for the skill selection passed.
+
 ### Upgrading from 0.9
 
 - Use `/vafer:finish <run>` instead of `/vafer:doctor <run>`. The script command `doctor` still works.

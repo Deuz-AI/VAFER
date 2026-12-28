@@ -12,7 +12,7 @@ from test_hooks import posix_shell
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "evals/skill-selection"
-COMMAND = "claude plugin eval . --tag selection --runs 1 -j 4 --ablation none --scaffold --no-publish --max-cost-usd 6"
+COMMAND = "claude plugin eval . --tag selection --runs 1 -j 4 --ablation none --scaffold --no-publish --max-cost-usd 8"
 CONTEXT = "context: {scaffold_script: project.sh}\n"
 CASE = """schema_version: "1.1"
 name: %(name)s
@@ -125,7 +125,7 @@ class SelectionSuite(unittest.TestCase):
         page = read(ROOT / "evals/README.md")
         self.assertLessEqual(len(page.split()), 150)
         self.assertIn(f"\n{COMMAND}\n", page)
-        for part in ("paid", "optional", "10 cents"):
+        for part in ("paid", "optional", "18 cents"):
             self.assertIn(part, page)
 
 

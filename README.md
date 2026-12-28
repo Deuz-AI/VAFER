@@ -5,21 +5,30 @@
 
 <div align="center">
 
-**VAFER 0.10.0** · Claude Code · Codex preview
+**VAFER 0.10.0** · [Release notes](https://github.com/Deuz-AI/VAFER/releases/tag/v0.10.0) · Claude Code · Codex preview
 
-[Install](#install) · [Eleven skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
+[What is new](#new-in-010) · [Install](#install) · [Eleven skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
 
 </div>
 
 VAFER takes a feature from an idea to tested code. Follow a requirement from the spec to a task, a commit and a test result. For research, trace a claim to a saved copy of its source.
 
+When VAFER builds a plan, a passing test is not enough. It puts the old code back for a few seconds and runs the test again. If the test still passes, it proves nothing, and the task is not committed.
+
 ## New in 0.10
 
-- A task's test runs once more without the change. If it still passes, nothing is committed.
-- Plans of up to three tasks are built in your session. A larger plan needs one agent per task and two more.
-- Each run gets a card that shows the task, commit, test evidence and review behind every requirement.
-- vafer:finish asks after PASS whether to merge, open a pull request or keep the branch, and explains what a run did. vafer:design answers with a proposal, and vafer:review also checks comments you received.
-- VAFER works in the current checkout, by the rules on [one page](skills/build/references/workspace.md).
+| | 0.9 | 0.10 |
+|---|---|---|
+| A test that also passes without the change | accepted | refused, and nothing is committed |
+| Plan with up to three tasks | a workflow with 4 to 8 agents | your session and one fresh reviewer |
+| Plan with seven tasks | 16 agents | 9 agents |
+| Serious findings of the review | reported | corrected in the same run, with a test, and reviewed again |
+| Evidence for each requirement | in the files of the run | also on one card that fits into a pull request |
+
+- **Closing a branch.** After PASS, vafer:finish asks whether to merge, open a pull request or keep the branch. It also explains what a run did.
+- **Design and review.** vafer:design answers with a proposal. vafer:review also checks comments you received.
+- **Your project, your rules.** VAFER works in the current checkout, by the rules on [one page](skills/build/references/workspace.md). It respects your commit hooks and can end every commit with a line of yours, such as `Co-Authored-By`.
+- **Measured.** On the same jobs VAFER and superpowers 7.1.0 passed the same hidden tests. [Results](#results) shows where VAFER is faster and where it costs more.
 
 The [changelog](CHANGELOG.md) has the details and the steps for upgrading.
 
@@ -45,6 +54,13 @@ Run these commands in Claude Code.
 ```
 
 For a local copy, use `/plugin marketplace add <path to the clone>` for the first command. Try `/vafer:verify check my changes` once installed.
+
+To update later, run these commands in a terminal and restart Claude Code.
+
+```sh
+claude plugin marketplace update deuz-ai
+claude plugin update vafer@deuz-ai
+```
 
 ### Try this checkout in Codex
 
@@ -242,6 +258,27 @@ vafer:eval            prep the cells → one agent per cell, all at once → bli
 
 ## Results
 
+### Building with VAFER 0.10.0 and superpowers 7.1.0
+
+Twelve sessions on Claude Opus 5.6, December 27–28, 2026: three jobs in Turkish and English, one session per product for each. Hidden tests decided, and no session saw them.
+
+| | VAFER | superpowers |
+|---|---|---|
+| Hidden tests passed | 74 of 74 | 74 of 74 |
+| Noticed that no test had run | 2 of 2 | 2 of 2 |
+| False claims of a pass | 0 | 0 |
+| New feature, Turkish and English | **76 and 77 s, $0.42 and $0.47** | 95 and 88 s, $0.53 and $0.52 |
+| Small tool, Turkish and English | 97 and 103 s, $0.67 and $0.56 | **39 and 40 s, $0.28 and $0.29** |
+| All six sessions | 368 s, $2.31 | **285 s, $1.81** |
+
+Both got everything right, so these jobs were too easy to separate them. VAFER wrote the feature directly. For the small tool it ran its full build, with the second test run and a fresh reviewer, and that is where it costs more. The [full record](docs/history/v0.10.0-comparison.md) lists every session and the limits.
+
+### Opening the right skill
+
+VAFER opened the expected skill for all 33 prompts that need one, and none for the six that need none. The prompts are in Turkish and English, with one run each on Claude Opus 5.6. [How to run them](evals/README.md).
+
+### Earlier trials
+
 These small trials used earlier versions of Research (0.0.4), Deep Research (0.1.0) and Brainstorm (0.1.0). The scores are from model judges.
 
 **vafer:research** against the same model without the skill. One question, one blind judge.
@@ -301,7 +338,7 @@ In the deep-research comparison, the judges found no errors in the checked facts
 | vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 1 min at low effort (measured), 2 at medium and 4 at high (guesses) |
 | | 2 arms × 8 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 33 | about 3 min at low effort with medium judges (measured: 68 s) |
 
-The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
+The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min. Three builds of one small task, reviewer included, took 1.6 to 2.3 min, because their tests finish in seconds.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
 - In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds up to three: one corrects, one reviews the correction, and one records the result if the first gives up or is cut off. A rejected high-risk task adds two, one that corrects it and one that reviews it again. In a session only the reviewers count.
