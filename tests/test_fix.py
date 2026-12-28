@@ -348,6 +348,19 @@ class FixGateTest(FixCase):
         out = self.review()
         self.assertEqual((out["result"], out["unrecorded"], out["head"]), ("PASS", [], entry["commit"]), out["reasons"])
 
+    def test_the_refusal_of_a_long_message_knows_that_no_trailer_can_be_added_now(self):
+        line = "Co-Authored-By: Bot <bot@example.invalid>"
+        self.ready()
+        self.review(FINDING)
+        self.put(CORRECTION)
+        code, out, _ = self.fix("--message", f"fix: a\n\n{line}")
+        self.assertEqual((code, len(self.ledger())), (2, 2), out)
+        self.assertIn("start --trailer", out["error"])
+        self.assertIn("start takes none while the correction has edits", out["error"])
+        self.assertNotIn("run start again", out["error"])
+        self.assertEqual(self.start(plan(), "--trailer", line)[0], 2)  # as the text says
+        self.assertEqual(self.fix("--message", "fix: a")[1].get("passed"), ["R1"])  # and what it advises works
+
     def test_a_hook_that_formats_the_correction(self):
         self.ready()
         self.review(FINDING)

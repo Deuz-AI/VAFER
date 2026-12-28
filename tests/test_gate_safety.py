@@ -320,14 +320,14 @@ REWRITTEN = NEW.replace("p - 10", "p - 5 - 5")
 
 
 class DiedLate(Processes):
-    def die(self, pre="", at="post-commit", options=()):
+    def die(self, pre="", at="post-commit", options=(), message=()):
         """A gate that is killed while a hook of its commit runs."""
         self.begin_price(options=options)
         self.go("with", "without")
         if pre:
             self.hook("pre-commit", pre)
         hook = self.waiting_hook(at)
-        self.kill(self.held(at="hook"))
+        self.kill(self.held("--tasks", "T1", *message, at="hook"))
         self.pending, lock = self.run / "pending.json", self.repo / ".git/index.lock"
         self.assertTrue(self.pending.is_file())
         self.assertFalse((self.run / "ledger.jsonl").exists())
@@ -397,6 +397,15 @@ class DiedLate(Processes):
                 self.assertEqual(build.git(self.repo, "rev-parse", "HEAD"), self.head if pre else commit)
                 if not pre:
                     self.assertEqual([(e["task"], e["status"], e["commit"]) for e in self.ledger()], [("T1", "pass", commit)])
+
+    def test_a_blank_after_the_message_does_not_hide_a_commit_with_a_trailer(self):
+        """git drops the blank, so the record must not have it: a commit that a hook rewrote is known by its message."""
+        line = "Co-Authored-By: Bot <bot@example.invalid>"
+        self.die(pre=FORMATS, options=("--trailer", line), message=("--message", "feat: ten off  "))
+        self.assertEqual(build.git(self.repo, "log", "-1", "--format=%B"), f"feat: ten off\n\n{line}")
+        self.assertEqual(json.loads(self.pending.read_text(encoding="utf-8"))["message"], f"feat: ten off\n\n{line}")
+        self.assertEqual(self.begin_again()[0], 0)
+        self.assertEqual((build.git(self.repo, "rev-parse", "HEAD"), self.names()), (self.head, []))
 
     def test_a_commit_made_by_hand_keeps_its_place(self):
         for at, parent in (("post-commit", "HEAD~2"), ("pre-commit", "HEAD~1")):

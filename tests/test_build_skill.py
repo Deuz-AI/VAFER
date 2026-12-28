@@ -12,7 +12,7 @@ setUpModule, tearDownModule = build.setUpModule, build.tearDownModule
 vb, block, plan = build.vb, build.block, build.plan
 ROOT, SKILL_DIR, WORKFLOW = build.REPOSITORY, build.SKILL_DIR, build.WORKFLOW
 SKILL, CODEX, README = SKILL_DIR / "SKILL.md", ROOT / ".agents/skills/build/SKILL.md", ROOT / "README.md"
-MAX_SKILL_WORDS = 640
+MAX_SKILL_WORDS = 665
 MAX_DESCRIPTION_CHARS = 450
 MAX_COMPATIBILITY_CHARS = 500
 MAX_WORKFLOW_LINES = 250
@@ -194,13 +194,21 @@ class TwoWaysTest(unittest.TestCase):
     def test_the_texts_say_where_a_trailer_goes(self):
         parts = sections(split_skill()[1])
         start = next(line for line in parts["In this session"].splitlines() if line.startswith("1. `start "))
-        for part in ("at the end of", "Co-Authored-By", '`--trailer "<line>"`', "Never amend a gate commit", "the evidence names it"):
+        for part in ("at the end of", "Co-Authored-By", '`--trailer "<line>"`'):
             self.assertIn(part, start)
-        self.assertRegex(parts["As a workflow"].split("```")[1], r'\n    trailer: \["<line>"\]')
+        self.assertRegex(parts["As a workflow"].split("```")[1], r'\n    trailer: \["<line>"\] // the --trailer lines of session step 1, if any\n')
+        both_ways = split_skill()[1].split("\n## ")[0]
+        self.assertIn("Never amend these commits: the evidence names them.", both_ways)
         row = next(line for line in script_table(read(README)).splitlines() if line.startswith("| `start "))
         self.assertIn('`--trailer "Co-Authored-By: Name <mail>"`', row)
         news = read(ROOT / "CHANGELOG.md").split("\n### Build\n")[1].split("\n### ")[0]
         self.assertEqual(len([line for line in news.splitlines() if "Co-Authored-By" in line and "--trailer" in line]), 1)
+
+    def test_the_words_for_the_trailer_cost_no_other_rule(self):
+        parts = sections(split_skill()[1])
+        for name, sentence in (("Before building", "which the script keeps out of git."), ("Before building", "`py -3` when `python` is missing."),
+                               ("Resume", "Without the id, or in a session, begin again with the same run folder.")):
+            self.assertIn(sentence, parts[name])
 
     def test_codex_takes_the_session_way_for_every_size(self):
         text = read(CODEX)

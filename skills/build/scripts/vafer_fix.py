@@ -122,7 +122,7 @@ def cmd_fix(run: Path, timeout: int, exempt=None, blocked=False, reason="", mess
         raise Refuse("--reason belongs to --blocked")
     if exempt is not None and (blocked or not re.search(r"\w", exempt)):
         raise Refuse("--exempt needs a reason, and a correction to commit")
-    check_message(message, blocked)
+    check_message(message, blocked, fix=True)
     seen = ledger(run)
     with checkout(run, timeout):
         return gate_fix(run, timeout, exempt, blocked, reason, message, seen)

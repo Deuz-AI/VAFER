@@ -650,6 +650,8 @@ class TrailerTest(BriefCase):
         code, out = self.gate("T1", "--message", f"feat: a\n\n{BOT}")
         self.assertEqual((code, "start --trailer" in out["error"], "run start again" in out["error"]), (2, True, True), out)
         self.assertNotIn("--trailer", self.gate("T1", "--message", " ")[1]["error"])
+        self.assertIn("a commit to make", self.cli("gate", self.run, "--blocked", "T1", "--message", "a\nb")[1]["error"])
+        self.resume(BOT)  # what the refusal advises works with the edits in the tree
         self.assertFalse((self.run / "ledger.jsonl").exists())
 
 
