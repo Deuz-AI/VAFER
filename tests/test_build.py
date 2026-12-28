@@ -675,6 +675,28 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn('py -3 "C:/s/vafer_build.py" ', call["prompt"])
         self.assertIn('--python "py -3"\n', played["calls"][0]["prompt"])
 
+    def test_the_trailer_reaches_start_as_given(self):
+        start, line, other = COMMAND + 'start "C:/r/run" "C:/r/run/plan.md" "C:/r" --python "python"', "Co-Authored-By: Bot ş <bot@x.invalid>", "Change-Id: 1"
+        for more, options in (({}, ""), ({"trailer": None}, ""), ({"trailer": []}, ""), ({"trailer": line}, f' --trailer "{line}"'),
+                              ({"trailer": [line, other]}, f' --trailer "{line}" --trailer "{other}"')):
+            with self.subTest(more):
+                calls = self.play(args={**ARGS, **more})["calls"]
+                self.assertIn(f"\nCommand: {start}{options}\n", calls[0]["prompt"])
+                self.assertEqual([c["label"] for c in calls if "--trailer" in c["prompt"]], ["start"] if options else [])
+
+    def test_a_malformed_trailer_starts_no_agent(self):
+        """The workflow and the script refuse the same lines."""
+        for bad in ("", "no colon", "Token:", "Token: ", "Token:value", "Two words: x", "Tokén: x", "A: b\nC: d", "A: b\n", "A: b\u2028c",
+                    "A: b\x85c", *(f"Token: a{mark}b" for mark in '"`$\\')):
+            with self.subTest(bad):
+                for given in (bad, ["Change-Id: 1", bad]):
+                    played = self.play(args={**ARGS, "trailer": given})
+                    self.assertEqual((played["calls"], played["result"]["ok"], played["result"]["workflow_ok"]), ([], False, False))
+                    self.assertIn("trailer", played["result"]["error"])
+                    self.assertIn(json.dumps(bad, ensure_ascii=False), played["result"]["error"])
+                with self.assertRaises(vb.Refuse):
+                    vb.trailer_lines([bad])
+
     def test_a_launcher_path_has_forward_slashes_and_quotes_only_around_a_space(self):
         plain, spaced, env = "C:/Python315/python.exe", "C:/my folder/python.exe", "C:/Program Files/Git/usr/bin/env.exe"
         hyphen, shared = "C:\\Users\\a\\OneDrive - Contoso\\venv\\python.exe", '"C:/Users/a/OneDrive - Contoso/venv/python.exe"'

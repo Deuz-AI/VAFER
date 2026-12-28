@@ -16,6 +16,9 @@ const A = args && typeof args === 'object' ? args : {}
 const missing = ['plan', 'repo', 'run', 'script'].filter((k) => !A[k])
 if (missing.length) return { ok: false, workflow_ok: false, error: 'missing args: ' + missing.join(', ') }
 
+const trailers = [].concat(A.trailer == null ? [] : A.trailer) // by the rule of trailer_lines() in vafer_build.py
+const malformed = trailers.filter((x) => !/^[A-Za-z0-9-]+: (?=.*\S)[^"`$\\\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+$/.test(x))
+if (malformed.length) return { ok: false, workflow_ok: false, error: 'trailer needs one line such as Co-Authored-By: Name <mail>, without double quotes, backticks, dollar signs and backslashes, not ' + JSON.stringify(malformed[0]) }
 const L = A.limits || {} // task cap for smoke tests
 const slash = (x) => String(x).replace(/\\/g, '/').replace(/\/$/, '')
 const [plan, repo, run, script] = [A.plan, A.repo, A.run, A.script].map(slash)
@@ -102,7 +105,7 @@ const byNumber = (ids) => [...ids].sort((a, b) => Number(a.slice(1)) - Number(b.
 const state = (extra) => ({ workflow_ok: false, run, branch: S ? S.branch : '', base: S ? S.base : '', done: byNumber(done), parked, skipped, rulings, stray: [...stray], agents, status: STATUS, ...extra })
 
 phase('Prepare the workspace')
-S = await ask(RUNNER(`start "${run}" "${plan}" "${repo}" --python "${py.replace(/"/g, '')}"`, 'It lints the plan, refuses a dirty tree, creates the branch and resumes from the ledger.'), { label: say('Çalışma alanını denetle', 'Check the workspace'), phase: 'Prepare the workspace', schema: START, effort: 'low' })
+S = await ask(RUNNER(`start "${run}" "${plan}" "${repo}" --python "${py.replace(/"/g, '')}"${trailers.map((x) => ` --trailer "${x}"`).join('')}`, 'It lints the plan, refuses a dirty tree, creates the branch and resumes from the ledger.'), { label: say('Çalışma alanını denetle', 'Check the workspace'), phase: 'Prepare the workspace', schema: START, effort: 'low' })
 if (!S) return { ok: false, workflow_ok: false, error: 'the start runner did not report', run, agents }
 if (!S.ok || (S.flags || []).length) {
   return { ok: false, workflow_ok: false, error: S.error || 'the plan has lint flags; fix them and launch again', flags: S.flags || [], run, agents }

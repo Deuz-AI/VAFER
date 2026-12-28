@@ -191,6 +191,17 @@ class TwoWaysTest(unittest.TestCase):
         self.assertIn("`resumeFromRunId`", parts["Resume"])
         self.assertIn("Tell the user about them", parts["Resume"])
 
+    def test_the_texts_say_where_a_trailer_goes(self):
+        parts = sections(split_skill()[1])
+        start = next(line for line in parts["In this session"].splitlines() if line.startswith("1. `start "))
+        for part in ("at the end of", "Co-Authored-By", '`--trailer "<line>"`', "Never amend a gate commit", "the evidence names it"):
+            self.assertIn(part, start)
+        self.assertRegex(parts["As a workflow"].split("```")[1], r'\n    trailer: \["<line>"\]')
+        row = next(line for line in script_table(read(README)).splitlines() if line.startswith("| `start "))
+        self.assertIn('`--trailer "Co-Authored-By: Name <mail>"`', row)
+        news = read(ROOT / "CHANGELOG.md").split("\n### Build\n")[1].split("\n### ")[0]
+        self.assertEqual(len([line for line in news.splitlines() if "Co-Authored-By" in line and "--trailer" in line]), 1)
+
     def test_codex_takes_the_session_way_for_every_size(self):
         text = read(CODEX)
         self.assertIn("[In this session](../../../skills/build/SKILL.md#in-this-session)", text)
