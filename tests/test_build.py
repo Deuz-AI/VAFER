@@ -359,6 +359,20 @@ class StartTest(RepoCase):
         state = json.loads((self.run / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(state["python"], f'"{launcher.as_posix()}"')
 
+    def test_a_launcher_with_arguments_has_quotes_around_its_path_alone(self):
+        folder = self.tmp / "my folder"
+        folder.mkdir()
+        for name in ("my", "my python.exe"):  # the longest path that exists is the launcher
+            (folder / name).write_text("", encoding="utf-8")
+        path = (folder / "my python.exe").as_posix()
+        for rest in ("", " -X utf8", " python3", " python3 -u"):
+            for given in (path, str(folder / "my python.exe")):
+                with self.subTest(given + rest):
+                    self.assertEqual(vb.launcher(given + rest), f'"{path}"{rest}')
+        for given in ("/usr/bin/env python3", "py -3", "python"):
+            with self.subTest(given):
+                self.assertEqual(vb.launcher(given), given)
+
     def test_lint_flags_stop_start(self):
         code, out = self.start(plan(block("T1", do="TODO")))
         self.assertEqual((code, out["ok"]), (1, False))
@@ -662,10 +676,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('--python "py -3"\n', played["calls"][0]["prompt"])
 
     def test_a_launcher_path_has_forward_slashes_and_quotes_only_around_a_space(self):
-        plain, spaced = "C:/Python315/python.exe", "C:/my folder/python.exe"
+        plain, spaced, env = "C:/Python315/python.exe", "C:/my folder/python.exe", "C:/Program Files/Git/usr/bin/env.exe"
         for given, shown in (("C:\\Python315\\python.exe", plain), (plain, plain), ("C:\\Python315\\python.exe -X utf8", plain + " -X utf8"),
                              ("C:\\my folder\\python.exe", f'"{spaced}"'), (f'"{spaced}"', f'"{spaced}"'),
-                             ('"C:\\my folder\\python.exe" -X utf8', f'"{spaced}" -X utf8'), (f'"{plain}"', plain), ("py -3", "py -3")):
+                             ('"C:\\my folder\\python.exe" -X utf8', f'"{spaced}" -X utf8'), (f'"{plain}"', plain), ("py -3", "py -3"),
+                             ("/usr/bin/env python3", "/usr/bin/env python3"), ("C:\\my folder\\python.exe -X utf8", f'"{spaced}" -X utf8'),
+                             ("C:\\Program Files\\Git\\usr\\bin\\env.exe python -u", f'"{env}" python -u'),
+                             ('"C:\\Program Files\\Git\\usr\\bin\\env.exe" python -u', f'"{env}" python -u')):
             with self.subTest(given):
                 played = self.play(args={**ARGS, "python": given})
                 command = shown + ' "C:/s/vafer_build.py" '

@@ -121,10 +121,10 @@ def cmd_lint(plan: Path, repo=None):
     return (0 if result["ok"] else 1), result
 
 def launcher(text) -> str:
-    """How the briefs print the launcher of Python. A path, alone or before options, gets forward slashes and only for a
-    space quotes: PowerShell does not run a quoted path. A name such as py -3 stays as it is."""
+    """How the briefs print the launcher of Python. Its path, the most words that name a file, gets forward
+    slashes and only for a space quotes: PowerShell does not run a quoted path. A name such as py -3 stays as it is."""
     words = (text or "").split()
-    for count in dict.fromkeys((len(words), 1)):
+    for count in range(len(words), 0, -1):
         path = " ".join(words[:count])
         if re.search(r"[\\/]", path) and Path(path).is_file():
             path = Path(path).absolute().as_posix()

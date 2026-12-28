@@ -19,11 +19,14 @@ if (missing.length) return { ok: false, workflow_ok: false, error: 'missing args
 const L = A.limits || {} // task cap for smoke tests
 const slash = (x) => String(x).replace(/\\/g, '/').replace(/\/$/, '')
 const [plan, repo, run, script] = [A.plan, A.repo, A.run, A.script].map(slash)
-// Like launcher() in vafer_build.py: a path, alone or before options, gets forward slashes and only for a space quotes.
+// Like launcher() in vafer_build.py: the path gets forward slashes and only for a space quotes. Without quotes it ends
+// with the last word before the options that holds a slash or ends in .exe.
 const launcher = (text) => {
-  const [, quoted, plain, options] = /^(?:"([^"]+)"|(.*?))((?:\s+-\S.*)?)$/s.exec(String(text).trim())
-  const path = (quoted || plain).replace(/"/g, '').replace(/\\/g, '/')
-  return (path.includes('/') && /\s/.test(path) ? `"${path}"` : path) + options
+  const given = String(text).trim()
+  const found = /^"([^"]+)"/.exec(given) || /^(.*(?:[\\/]\S*|\.exe))(?=\s|$)/is.exec(given.split(/\s+-/)[0])
+  if (!found) return given
+  const path = found[1].replace(/"/g, '').replace(/\\/g, '/')
+  return (path.includes('/') && /\s/.test(path) ? `"${path}"` : path) + given.slice(found[0].length)
 }
 const py = launcher(A.python || 'python')
 const say = (tr, en) => /^(tr(?:-|$)|t[uü]rk)/i.test(A.language) ? tr : en
