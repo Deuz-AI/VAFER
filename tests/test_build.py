@@ -677,12 +677,15 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_launcher_path_has_forward_slashes_and_quotes_only_around_a_space(self):
         plain, spaced, env = "C:/Python315/python.exe", "C:/my folder/python.exe", "C:/Program Files/Git/usr/bin/env.exe"
+        hyphen, shared = "C:\\Users\\a\\OneDrive - Contoso\\venv\\python.exe", '"C:/Users/a/OneDrive - Contoso/venv/python.exe"'
         for given, shown in (("C:\\Python315\\python.exe", plain), (plain, plain), ("C:\\Python315\\python.exe -X utf8", plain + " -X utf8"),
                              ("C:\\my folder\\python.exe", f'"{spaced}"'), (f'"{spaced}"', f'"{spaced}"'),
                              ('"C:\\my folder\\python.exe" -X utf8', f'"{spaced}" -X utf8'), (f'"{plain}"', plain), ("py -3", "py -3"),
                              ("/usr/bin/env python3", "/usr/bin/env python3"), ("C:\\my folder\\python.exe -X utf8", f'"{spaced}" -X utf8'),
                              ("C:\\Program Files\\Git\\usr\\bin\\env.exe python -u", f'"{env}" python -u'),
-                             ('"C:\\Program Files\\Git\\usr\\bin\\env.exe" python -u', f'"{env}" python -u')):
+                             ('"C:\\Program Files\\Git\\usr\\bin\\env.exe" python -u', f'"{env}" python -u'),
+                             (hyphen, shared), (f"{hyphen} -X utf8", f"{shared} -X utf8"), (f"{hyphen} python3 -u", f"{shared} python3 -u"),
+                             (f'"{hyphen}"', shared), (f'"{hyphen}" -X utf8', f"{shared} -X utf8")):
             with self.subTest(given):
                 played = self.play(args={**ARGS, "python": given})
                 command = shown + ' "C:/s/vafer_build.py" '

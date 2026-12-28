@@ -23,7 +23,7 @@ const [plan, repo, run, script] = [A.plan, A.repo, A.run, A.script].map(slash)
 // with the last word before the options that holds a slash or ends in .exe.
 const launcher = (text) => {
   const given = String(text).trim()
-  const found = /^"([^"]+)"/.exec(given) || /^(.*(?:[\\/]\S*|\.exe))(?=\s|$)/is.exec(given.split(/\s+-/)[0])
+  const found = /^"([^"]+)"/.exec(given) || /^(.*(?:[\\/]\S*|\.exe))(?=\s|$)/is.exec(given.split(/\s+-(?=\S)/)[0])
   if (!found) return given
   const path = found[1].replace(/"/g, '').replace(/\\/g, '/')
   return (path.includes('/') && /\s/.test(path) ? `"${path}"` : path) + given.slice(found[0].length)
