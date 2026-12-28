@@ -44,6 +44,7 @@ def adapter(name, text):
 def router(release, commit):
     body = (ROOT / "AGENTS.md").read_text("utf-8")
     body = body.replace(".agents/skills/<name>/SKILL.md", "<name>/SKILL.md")
+    body = body.replace("](skills/", "](.source/skills/")  # the pages it links, as adapter does for the entry points
     body = re.sub(r"\| vafer:([\w-]+) \|", r"| [$vafer:\1](\1/SKILL.md) |", body)
     return f"""---
 name: vafer
@@ -106,7 +107,7 @@ def build(dest, tag=None):
             raise ValueError("release packaging requires a clean checkout at its version tag")
     dest.mkdir(parents=True, exist_ok=False)
     tracked = git("ls-files", "-z", "--", "skills", ".agents/skills", ".claude-plugin",
-                  "AGENTS.md", "README.md", "LICENSE").strip("\0").split("\0")
+                  "AGENTS.md", "README.md", "CHANGELOG.md", "LICENSE").strip("\0").split("\0")
     for relative in tracked:
         path = ROOT / relative
         # Normalize text so a Windows checkout and a Unix checkout ship identical bytes.

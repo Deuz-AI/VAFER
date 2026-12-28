@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: eval-3
+tags: [selection, eval, en]
+runs: 1
+context: {scaffold_script: project.sh}
+execution:
+  prompt: |-
+    I rewrote the writer instructions, old-brief.md to new-brief.md. Before I ship them I want evidence that the new version produces better reports and not just different ones.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:eval"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:eval")', min: 0, max: 0}

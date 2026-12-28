@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: debug-2
+tags: [selection, debug, tr]
+runs: 1
+execution:
+  prompt: |-
+    CSV dışa aktarma bazen boş dosya üretiyor ama hata da vermiyor. Kök nedeni bul, kodu henüz değiştirme.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:debug"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:debug")', min: 0, max: 0}

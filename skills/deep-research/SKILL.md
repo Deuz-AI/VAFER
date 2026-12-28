@@ -24,11 +24,11 @@ One workflow run does the research. It plans the topic as sections and rows, sen
 | ultra | The user asks for ultra | up to 74 | 65–95 min |
 
 3. In an interactive session, ask at most three clarifying questions, and only when the answers would change what is searched.
-4. Tell the user the depth, the number of agents and the expected time in one line. Launch at once after `/vafer:deep-research` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
+4. Tell the user the depth, agents and expected time in one line. Launch at once after `/vafer:deep-research` or a request this size; otherwise wait for a yes, since workflows need the user's say-so.
 
 ## Launch
 
-Note today's date and the time. The run folder is `<project>/.vafer/research/<YYYY-MM-DD>-<ascii-slug>/`.
+Note today's date and the time. The run folder is `<project>/.vafer/research/<YYYY-MM-DD>-<ascii-slug>/`. Follow the checkout rules in `../build/references/workspace.md`.
 
 ```
 Workflow({
@@ -48,7 +48,7 @@ Workflow({
 })
 ```
 
-Write every path absolute, with forward slashes. `check`, `style` and `assemble` are files of the research skill, which sits next to this one in the plugin. Pass `args` as an object. On Windows use `py -3` for `python` when `python` is missing.
+Write every path absolute, with forward slashes. `check`, `style` and `assemble` are files of the research skill, which sits next to this one in the plugin. Pass `args` as an object. On Windows use `py -3` when `python` is missing.
 
 The call returns at once with a run id; note it. The result arrives later as a task notification. Until then, do not research the question yourself or report results.
 

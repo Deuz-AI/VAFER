@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: finish-3
+tags: [selection, finish, en]
+runs: 1
+context: {scaffold_script: project.sh}
+execution:
+  prompt: |-
+    I'm done with this feature branch. Show me what is left over and help me wrap it up, either a merge or a pull request.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:finish"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:finish")', min: 0, max: 0}

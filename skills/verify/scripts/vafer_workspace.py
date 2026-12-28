@@ -4,6 +4,8 @@ import os
 import re
 import stat
 
+FIX = "R1"  # the one correction after the branch review: it has records like a task, but is no task of the plan
+
 
 def redirected(path):
     try:
@@ -62,9 +64,12 @@ def output_names(scope=None, tasks=()):
     else:
         names += ["plan.md", "spec.md", "run.json", "ledger.jsonl", "suite.json", "review.json",
                   "review.previous.json", "debug.md", "diff.patch", "stat.txt", "events.jsonl",
-                  "logs/suite.log"]
-        for task in tasks:
-            names += [f"logs/{task['id']}{suffix}" for suffix in (".log", "-debug.md", "-review.json", "-red.log")]
+                  "card.md", "removed.json", "removed.json.tmp", "pending.json", "pending.json.tmp",
+                  "parked.index", "parked.index.lock", "logs/suite.log", "logs/suite-left/"]
+        gate = ".log", "-removed.log", "-emptied.log", "-parked.patch", "-left/"
+        for tid in dict.fromkeys(task["id"] for task in tasks if task["id"] != FIX):
+            names += [f"logs/{tid}{suffix}" for suffix in (*gate, "-debug.md", "-review.json", "-red.log")]
+        names += [f"logs/{FIX}{suffix}" for suffix in (*gate, "-notes.md")]
     return names
 
 
@@ -81,14 +86,13 @@ def prepare_output(run, scope=None, tasks=()):
     """Scope exclusions to named records produced by this run, never '*' or an entire tree."""
     run.mkdir(parents=True, exist_ok=True)
     ignore = run / ".gitignore"
-    if ignore.exists():
-        return
     names = output_names(scope, tasks)
+    if ignore.exists():
+        lines = ignore.read_text(encoding="utf-8").splitlines()
+        new = ["/" + name for name in names if "/" + name not in lines]
+        if new and "/run.json" in lines:  # written by an older version, never a file of the user's
+            with ignore.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.writelines(line + "\n" for line in lines + new)
+        return
     with ignore.open("x", encoding="utf-8", newline="\n") as fh:
         fh.writelines("/" + name + "\n" for name in names)
-
-
-def pending_inputs(repo, run, plan, spec):
-    """Allow only the requested untracked plan and spec, never tracked edits."""
-    return {p.relative_to(repo).as_posix() for p in (Path(plan).resolve(), Path(spec).resolve() if spec else None)
-            if p and p.parent == run and p.name in ("plan.md", "spec.md")}

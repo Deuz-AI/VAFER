@@ -70,7 +70,7 @@ Follow `references/style.md`: answer first, short plain sentences in the user's 
 
 ## Files
 
-`build --share` writes share.md without local source paths. Check for private data before sharing.
+`build --share` writes share.md without local source paths. Check for private data before sharing. Follow the checkout rules in `../build/references/workspace.md`.
 
 Run folder: `.vafer/research/<YYYY-MM-DD>-<slug>/` with `plan.md`, `notes/<id>.md` (receipts), `sections/<id>.md` (drafts), `front.md`, `back.md`, `before-edit/`, `conflicts.md`, `pages/` (snapshots), `report.md`, `evidence.md` and `check.md`. A receipt line is `- <fact> — "<exact span>" <URL> (opened <date>; primary|official|scholarly|press|lead)`; for a table, the span is the row with its header, unit and period.
 

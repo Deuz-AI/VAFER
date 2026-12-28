@@ -1,4 +1,4 @@
-"""Plan grammar, dependency checks and scheduling for VAFER Build."""
+"""Plan grammar, dependency checks and estimates for VAFER Build."""
 from __future__ import annotations
 
 import hashlib
@@ -6,14 +6,18 @@ import json
 import re
 from pathlib import Path
 
-MAX_TASKS, WIDTH = 12, 6
-EFFORTS = ("low", "medium", "high")
+from vafer_delivery import ignored
+
+MAX_TASKS = 12
+SESSION_TASKS = 3  # up to here the session builds the plan itself
+MINUTES = {"low": 2, "medium": 3, "high": 10}  # per task, by its effort
 TASK_HEAD = re.compile(r"^##\s+(T\d+)\s*:\s*(.*?)\s*$")
 HEAD_FIELD = re.compile(r"^\s*\**(Goal|Suite|Spec)\**\s*:\**\s*(.*?)\s*$", re.I)
-TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
+TASK_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\**(Files|Needs|Consumes|Produces|Covers|Run|Proof|Effort|Risk|Do)\**\s*:\**\s*(.*?)\s*$", re.I)
 CRITERION = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+|\d+\.\s+)?(?:\[[ xX]\]\s+)?[*`]*(AC\d+)\b[*`]*\s*[:.\-–—]?[*`]*\s*(.*)$", re.I)
 PLACEHOLDER = re.compile(r"\b(?:TBD|TODO)\b|(?i:as appropriate)")
-BAD_PATH = re.compile(r"^(?:[A-Za-z]:|[/\\~])|[*?\[]|/$")
+BAD_PATH = re.compile(r"^(?:[A-Za-z]:|[/\\~])|[*?]|/$")
+EXEMPT = re.compile(r"exempt\s*:\s*(.*\w.*)", re.I)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 def read_text(path) -> str:
@@ -25,6 +29,11 @@ def items(value: str, sep=r"[,;]") -> list:
 
 def norm_path(path: str) -> str:
     return re.sub(r"(^|/)(?:\./)+", r"\1", re.sub("/+", "/", path.replace("\\", "/")))
+
+def exempt_reason(value) -> str:
+    """The reason in a Proof line, or "" when the line is absent or says anything else."""
+    found = EXEMPT.fullmatch((value or "").strip().strip("`").strip())
+    return found[1].strip() if found else ""
 
 def signatures(value: str) -> list:
     """Commas in arguments, generics and quoted defaults belong to the signature."""
@@ -51,8 +60,9 @@ def signatures(value: str) -> list:
     parts.append(value[start:])
     return items("\n".join(parts), r"\n")
 
-def acceptance_ids(spec_text, flag):
-    ids, fence = [], None
+def criterion_lines(spec_text):
+    """(id, text) of every acceptance criterion, in order. What stands in a code fence is an example."""
+    fence = None
     for line in spec_text.splitlines():
         fm = FENCE.match(line)
         if fm and not fence:
@@ -61,14 +71,21 @@ def acceptance_ids(spec_text, flag):
             if fm and fm[1][0] == fence[0] and len(fm[1]) >= len(fence) and not fm[2].strip():
                 fence = None
         elif m := CRITERION.match(line):
-            key = m[1].upper()
-            if key in ids:
-                flag("duplicate-criterion", None, f"{key} appears twice in the spec")
-            elif not m[2].strip():
-                flag("empty-criterion", None, f"{key} needs an observable outcome")
-            else:
-                ids.append(key)
+            yield m[1].upper(), m[2].strip()
+
+def acceptance_ids(spec_text, flag):
+    ids = []
+    for key, text in criterion_lines(spec_text):
+        if key in ids:
+            flag("duplicate-criterion", None, f"{key} appears twice in the spec")
+        elif not text:
+            flag("empty-criterion", None, f"{key} needs an observable outcome")
+        else:
+            ids.append(key)
     return ids
+
+def criterion_texts(spec_text) -> dict:
+    return dict(criterion_lines(spec_text))
 
 def parse(text: str):
     """Header fields before the first task, then '## T<n>: <title>' blocks. Do runs to the end of its block."""
@@ -102,36 +119,24 @@ def parse(text: str):
                       "needs": items(f.get("Needs"), r"[,;\s]+"), "consumes": signatures(f.get("Consumes", "")),
                       "covers": [x.upper() for x in items(f.get("Covers"), r"[,;\s]+")],
                       "produces": signatures(f.get("Produces", "")), "run": (f.get("Run") or "").strip().strip("`").strip(),
-                      "risk": (f.get("Risk") or "normal").strip().lower(),
+                      "proof": f.get("Proof"), "risk": (f.get("Risk") or "normal").strip().lower(),
                       "effort": (f.get("Effort") or "medium").strip().lower(),
                       "do": "\n".join(r["do"] or []).strip()})
     return head, tasks, ([cur and cur["id"]] if fence else [])  # the task holding a fence that never closed
 
-def make_waves(tasks, done=(), width=WIDTH) -> list:
-    """Dependency layers in plan order, each split so a wave shares no file and holds at most width tasks."""
-    layer = {}
-    for t in tasks:
-        if t["id"] not in done:
-            layer[t["id"]] = 1 + max([layer[n] for n in t["needs"] if n in layer] or [-1])
-    waves = []
-    for level in sorted(set(layer.values())):
-        buckets = []
-        for t in tasks:
-            if layer.get(t["id"]) != level or t["id"] in done:
-                continue
-            files = {p.casefold() for p in t["files"]}
-            b = next((b for b in buckets if len(b[0]) < width and not b[1] & files), None)
-            if b is None:
-                buckets.append(b := ([], set()))
-            b[0].append(t["id"])
-            b[1].update(files)
-        waves += [b[0] for b in buckets]
-    return waves
+def build_mode(tasks) -> str:
+    """Who builds a plan with these tasks: this session, or a workflow with one agent per task."""
+    return "session" if len(tasks) <= SESSION_TASKS else "workflow"
 
-def estimate(n_tasks: int, n_waves: int) -> dict:
-    return {"est_agents": n_tasks + n_waves + (2 if n_tasks else 1), "est_minutes": 5 * n_waves + 5}
+def estimate(tasks, mode, reviews=0, final=True) -> dict:
+    """Agents in both modes: one per high-risk task and per review still open, and the final reviewer. A workflow adds one
+    at the start and one per task. Minutes: measured medians per effort, on top of ten for the start, the suite and the
+    final review."""
+    builders = 1 + len(tasks) if mode == "workflow" else 0
+    return {"est_agents": builders + sum(t["risk"] == "high" for t in tasks) + reviews + bool(final),
+            "est_minutes": 10 + sum(MINUTES.get(t["effort"], MINUTES["medium"]) for t in tasks)}
 
-def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
+def lint_text(text: str, spec_text: str = "") -> dict:
     head, tasks, unclosed = parse(text)
     flags = []
     flag = lambda kind, task, detail: flags.append({"kind": kind, "task": task, "detail": detail})  # noqa: E731
@@ -172,40 +177,40 @@ def lint_text(text: str, width: int = WIDTH, spec_text: str = "") -> dict:
         for c in t["consumes"]:
             if c not in produced:
                 flag("unproduced", tid, f"Consumes {c}, which no task in its Needs chain Produces")
-        if PLACEHOLDER.search(" ".join([t["title"], t["run"], t["do"], *t["files"]])):
+        if PLACEHOLDER.search(" ".join([t["title"], t["run"], t["do"], t["proof"] or "", *t["files"]])):
             flag("placeholder", tid, "TBD, TODO or 'as appropriate' left in the task")
         for p in t["files"]:
             if BAD_PATH.search(p) or ".." in p.split("/"):
-                flag("bad-path", tid, f"{p}: use a file path relative to the repo, no wildcards")
+                flag("bad-path", tid, f"{p}: use a file path relative to the repo, without * and ?")
         if t["risk"] not in ("normal", "high"):
             flag("bad-risk", tid, "Risk must be normal or high")
-        if t["effort"] not in EFFORTS:
+        if t["proof"] is not None and not exempt_reason(t["proof"]):
+            flag("bad-proof", tid, "Proof takes 'exempt: <reason>'; leave the line out to have the test checked")
+        if t["effort"] not in MINUTES:
             flag("bad-effort", tid, f"Effort {t['effort']}; use low, medium or high")
     for key in criteria:
         if key not in covered:
             flag("uncovered", None, f"{key} has no covering task")
-    waves = make_waves(tasks, width=width)
-    costs = estimate(len(tasks), len(tasks))
-    costs["est_agents"] += sum(t["risk"] == "high" for t in tasks)
+    mode = build_mode(tasks)
     return {"ok": not flags, "goal": head.get("Goal", ""), "suite": head.get("Suite", ""), "spec": head.get("Spec", ""),
-            "criteria": criteria, "tasks": tasks, "waves": waves, "flags": flags, **costs}
+            "criteria": criteria, "tasks": tasks, "flags": flags, "mode": mode,
+            **estimate(tasks, mode, final=bool(tasks))}
 
 def fingerprint(text, spec_text):
     return hashlib.sha256(json.dumps([text, spec_text], ensure_ascii=False).encode("utf-8")).hexdigest()
 
-def lint_file(plan: Path, width: int, repo: Path | None = None):
+def lint_file(plan: Path, repo: Path | None = None):
     text = read_text(plan)
     spec = parse(text)[0].get("Spec")
     spec_path, spec_text = None, ""
-    if repo is None:
-        repo = next((p for p in plan.resolve().parents if (p / ".git").exists()), Path.cwd())
-    repo = repo.resolve()
+    known = repo or next((p for p in plan.resolve().parents if (p / ".git").exists()), None)
+    repo = (known or Path.cwd()).resolve()
     if spec:
         sibling = plan.resolve().parent / spec
         spec_path = (sibling if sibling.is_file() else repo / spec).resolve()
         if spec_path.is_file():
             spec_text = read_text(spec_path)
-    result = lint_text(text, width, spec_text)
+    result = lint_text(text, spec_text)
     for task in result["tasks"]:
         for name in task["files"]:
             path = repo / name
@@ -214,6 +219,16 @@ def lint_file(plan: Path, width: int, repo: Path | None = None):
                 result["flags"].append({"kind": "bad-path", "task": task["id"],
                                         "detail": f"{name}: expected a project file"})
                 result["ok"] = False
+    # a plan that declares a .gitignore file may change what git ignores, so there only the gate can tell
+    names = [name for task in result["tasks"] for name in task["files"]]
+    if known and not any(name.split("/")[-1] == ".gitignore" for name in names):
+        try:
+            hidden = ignored(repo, names)
+        except ValueError:  # no repository, or a path that already has a flag
+            hidden = []
+        result["flags"] += [{"kind": "ignored-file", "task": task["id"], "detail": f"{name}: git ignores this file, so no commit would hold it"}
+                            for task in result["tasks"] for name in task["files"] if name in hidden]
+        result["ok"] = not result["flags"]
     if spec_path:
         result["spec"] = str(spec_path)
         if not spec_path.is_file():

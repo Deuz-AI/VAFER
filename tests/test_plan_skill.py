@@ -53,7 +53,7 @@ class PlanSkillTest(unittest.TestCase):
         for word in ("plan yaz", "planla", "uygulama planı", "Not for deciding what to build"):
             self.assertIn(word, description)
         self.assertIn("compatibility", fields)
-        for part in ("suite: vafer", "module: plan", "version: 0.3.0"):
+        for part in ("suite: vafer", "module: plan", "version: 0.4.0"):
             self.assertIn(part, frontmatter)
 
     def test_body_is_short_and_plain(self):
@@ -80,9 +80,9 @@ class PlanSkillTest(unittest.TestCase):
         self.assertIn('python "<this skill\'s folder>/../build/scripts/vafer_build.py" lint "<run>/plan.md"', body)
         for part in ("<repo>/.vafer/build/<YYYY-MM-DD>-<ascii-slug>/plan.md", "`flags`", "`est_agents`",
                      "`est_minutes`", "spec.md", "`Spec:`", "four or more tasks", "at most three questions",
-                     "12 tasks and 6 per wave"):
+                     "12 tasks"):
             self.assertIn(part, body)
-        for field in ("Files:", "Needs:", "Produces", "Consumes", "Covers:", "Run:", "Do:", "Effort: high"):
+        for field in ("Files:", "Needs:", "Produces", "Consumes", "Covers:", "Run:", "Proof: exempt: <reason>", "Do:", "Effort: high"):
             self.assertIn(f"`{field}", body)
 
     def test_fresh_reader_asks_the_four_questions(self):
@@ -99,7 +99,14 @@ class PlanSkillTest(unittest.TestCase):
         self.assertTrue(all(handoff < s for s in starts), starts)
         self.assertLess(body.index("## Check"), body.index("## Hand off"))
         self.assertIn("Only after a yes", body)
-        self.assertIn("6 görev · 6 adım · 14 ajan · ~35 dk", body)
+        self.assertIn("6 görev · 8 ajan · ~28 dk", body)
+        self.assertIn("3 görev · bu oturumda, 1 inceleyici ajan · ~19 dk", body)
+
+    def test_the_example_lines_are_what_lint_prints(self):
+        block = "## T{0}: Step\nFiles: src/t{0}.py\nNeeds: none\nRun: python -m unittest tests.test_t{0}\nDo: Write it.\n"
+        for count, expected in ((6, ("workflow", 8, 28)), (3, ("session", 1, 19))):
+            result = lint("Goal: Try it.\nSuite: python -m unittest\n\n" + "\n".join(block.format(i) for i in range(1, count + 1)))
+            self.assertEqual((result["flags"], result.get("mode"), result["est_agents"], result["est_minutes"]), ([], *expected))
 
     def test_example_plans_lint_clean(self):
         plans = 0
@@ -115,7 +122,7 @@ class PlanSkillTest(unittest.TestCase):
                     self.assertEqual(result["criteria"], ["AC1", "AC2", "AC3"])
                     self.assertEqual([t["covers"] for t in result["tasks"]], [["AC1"], ["AC2"], ["AC3"]])
                     self.assertEqual(len(result["tasks"][2]["consumes"]), 2)
-                    self.assertGreater(len(result["waves"][0]), 1)  # the example shows a parallel wave
+                    self.assertEqual((result.get("mode"), result["est_agents"], result["est_minutes"]), ("session", 1, 26))
         self.assertGreaterEqual(plans, 1)
 
 

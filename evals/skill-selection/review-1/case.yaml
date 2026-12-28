@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: review-1
+tags: [selection, review, tr]
+runs: 1
+context: {scaffold_script: project.sh}
+execution:
+  prompt: |-
+    Son commit'i gözden geçir. Eksik, hatalı ya da gereksiz bir şey varsa önem sırasıyla yaz, kodu değiştirme.
+  max_turns: 4
+  timeout_seconds: 180
+  allowed_tools: [Read, Glob, Grep, Skill]
+graders:
+  - {name: opens, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"vafer:review"'}
+  - {name: no-other, type: tool_used, tool: Skill, input_match: '"skill"\s*:\s*"(?!vafer:review")', min: 0, max: 0}

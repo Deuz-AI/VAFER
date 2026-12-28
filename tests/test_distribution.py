@@ -1,10 +1,13 @@
 """Clean-room Codex install and paired product measurements. No hosted calls."""
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -12,7 +15,28 @@ import package_codex as package
 import compare_runs as runs
 
 
+def list_new_files(case):
+    """The package ships tracked files. List new skill files and the changelog in a copy of the index and drop removed ones, so they are
+    tried before the commit that holds them; the repository's own index stays as it is."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout  # noqa: E731
+    index = ROOT / git("rev-parse", "--git-path", "index").strip()
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    copy = Path(folder.name) / "index"
+    shutil.copyfile(index, copy)
+    changed = mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(copy)})
+    changed.start()
+    case.addCleanup(changed.stop)
+    new = [name for name in ("skills", ".agents/skills", "CHANGELOG.md") if (ROOT / name).exists()]
+    git("add", "--intent-to-add", "--", *new)
+    if gone := git("ls-files", "-z", "--deleted", "--", "skills", ".agents/skills").strip("\0"):
+        git("rm", "-q", "--cached", "--", *gone.split("\0"))
+
+
 class Distribution(unittest.TestCase):
+    def setUp(self):
+        list_new_files(self)
+
     def test_install_and_use_only_bundled_scripts(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)
@@ -20,7 +44,7 @@ class Distribution(unittest.TestCase):
             project.mkdir()
             info = package.build(bundle)
             self.assertEqual(info, package.verify(bundle))
-            self.assertEqual(len(list(bundle.glob("*/SKILL.md"))), 13)
+            self.assertEqual(len(list(bundle.glob("*/SKILL.md"))), 11)
             self.assertIn('version: "' + info["version"] + '"', (bundle / "SKILL.md").read_text("utf-8"))
             for path in bundle.glob("*/SKILL.md"):
                 text = path.read_text("utf-8")
@@ -28,6 +52,8 @@ class Distribution(unittest.TestCase):
                 self.assertNotIn("../../../", text)
                 self.assertTrue((path.parent / "agents/openai.yaml").is_file())
             source = bundle / ".source/skills"
+            for name in ("implement", "retry", "check", "review"):  # vafer_brief.py reads them there
+                self.assertIn("{{", (source / f"build/briefs/{name}.md").read_text("utf-8"))
             (project / "test_demo.py").write_text(
                 "import unittest\nclass Demo(unittest.TestCase):\n    def test_one(self): self.assertTrue(True)\n",
                 encoding="utf-8")
@@ -36,7 +62,7 @@ class Distribution(unittest.TestCase):
                 "Goal: Count one item\nSuite: python -m unittest\nSpec: spec.md\n\n## T1: Count one item\n"
                 "Files: demo.py\nNeeds: none\nCovers: AC1\nRun: python -m unittest\n"
                 "Effort: low\nDo: Count and verify one item.\n", encoding="utf-8")
-            for command in ([source / "build/scripts/vafer_build.py", "lint", "plan.md", "--width", "1"],
+            for command in ([source / "build/scripts/vafer_build.py", "lint", "plan.md"],
                             [source / "verify/scripts/vafer_verify.py", ".", ".vafer/verify/demo",
                              "--command", "python -m unittest discover -v"]):
                 run = subprocess.run([sys.executable, *command], cwd=project, text=True, capture_output=True)
@@ -72,6 +98,23 @@ class Distribution(unittest.TestCase):
                 '{"plugins":[{"name":"vafer","version":"0.0.0"}]}', encoding="utf-8")
             with self.assertRaises(ValueError):
                 package.version(target / ".source")
+
+    def test_the_readme_promises_what_the_scripts_do(self):
+        readme, log = ((ROOT / name).read_text("utf-8") for name in ("README.md", "CHANGELOG.md"))
+        for gone in ("verdict and log path", "scoped verdict with logs", "run scoped tests → write verify.json"):
+            self.assertNotIn(gone, readme)
+        for phrase in ("reports the scope, the verdict and the end of the output", "A scoped verdict with the end of the output",
+                       "run scoped tests → report the verdict and the end of the output", "`app/[slug]/page.tsx`",
+                       "A second `gate`, `package` or `start` in the same checkout waits", "`kept`"):
+            self.assertIn(phrase, readme)
+        for phrase in ("One gate at a time", "`app/[slug]/page.tsx`", "a branch you built without VAFER"):
+            self.assertIn(phrase, log)
+        for script in (ROOT / "skills/build/scripts").glob("*.py"):  # the tree of the README
+            self.assertIn(script.name, readme)
+
+    def test_paid_eval_results_stay_out_of_git(self):
+        found = subprocess.run(["git", "check-ignore", "evals/results/run/report.json"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual((found.returncode, found.stdout.strip()), (0, "evals/results/run/report.json"))
 
     def test_windows_linux_automation(self):
         ci = (ROOT / ".github/workflows/test.yml").read_text("utf-8")

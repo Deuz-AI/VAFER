@@ -1,11 +1,11 @@
 ---
 name: plan
-description: Use when a feature or change is decided and needs an implementation plan before any code (plan yaz, planla, uygulama planı). Writes a plan vafer:build can run, cut into parallel tasks with exact tests, and checks it by script. Not for deciding what to build, nor for carrying the plan out.
+description: Use when a feature or change is decided and needs an implementation plan before any code (plan yaz, planla, uygulama planı). Writes a plan vafer:build can run, cut into small tasks with exact tests, and checks it by script. Not for deciding what to build, nor for carrying the plan out.
 compatibility: Any host with file tools and a shell with Python 3, for the lint script that comes with vafer:build in the same plugin. A subagent tool is optional; it adds one fresh reader for larger plans.
 metadata:
   suite: vafer
   module: plan
-  version: 0.3.0
+  version: 0.4.0
 ---
 
 # VAFER Plan
@@ -21,15 +21,15 @@ Write a runnable plan in this session. Each implementer sees only the goal, spec
 
 ## Cut the tasks
 
-Follow vafer:workspace. Plan in place, with no sibling directory. Map file ownership. The format allows 12 tasks and 6 per wave for analysis. Build serializes writes. Use action-oriented task titles in the user's language.
+Work in the current checkout, as `../build/references/workspace.md` describes. Map file ownership. The format allows 12 tasks. Build makes them one at a time, in plan order. Use action-oriented task titles in the user's language.
 
 Each block follows `../build/references/plan-format.md`:
 
 - `Files:` every file the task touches, its test included; the gate commits nothing else.
-- `Needs:` only tasks whose output it uses; each extra one can cost a wave.
-- `Produces` and `Consumes`: the exact signature and its file, worded alike in both tasks; parallel implementers agree through these lines alone.
+- `Needs:` only tasks whose output it uses; each extra one can skip this task when that one fails.
+- `Produces` and `Consumes`: the exact signature and its file, worded alike in both tasks. An implementer sees only its own block.
 - `Covers:` IDs such as AC1, AC2. Assign each criterion to at least one task and give it a concrete assertion.
-- `Run:` the narrowest command that runs this task's test and fails without the work; keep the full suite in the header.
+- `Run:` the narrowest command that runs this task's test and fails without the work; keep the full suite in the header. For a refactor or docs edit that no test can notice, add `Proof: exempt: <reason>`; the reviewer sees the reason.
 - `Do:` the test first, its assertions holding the spec's exact values; then the signature, a line on the approach where a real choice is left, and a body only for an algorithm or copy the test does not fix.
 - `Effort: high` for complex work. Independently mark critical changes (data loss, auth, payments or shared state) `Risk: high` to require vafer:review.
 
@@ -47,4 +47,4 @@ For four or more tasks, give one subagent (the Agent tool, not a workflow) only 
 
 ## Hand off
 
-Give the plan's path and one line from lint's output: tasks, waves, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 6 adım · 14 ajan · ~35 dk`. For planning alone, stop without coding. For implementation, show assumptions and ask once. Ask the user to read the plan and approve building it. Only after a yes, start `vafer:build` on that folder. Explicit approval of this plan already counts.
+Give the plan's path and one line from lint's output: tasks, `est_agents` agents and about `est_minutes` minutes, for example `6 görev · 8 ajan · ~28 dk`. With `mode` `session`, up to three tasks, say `3 görev · bu oturumda, 1 inceleyici ajan · ~19 dk`. For planning alone, stop without coding. For implementation, show assumptions and ask once. Ask the user to read the plan and approve building it. Only after a yes, start `vafer:build` on that folder. Explicit approval of this plan already counts.

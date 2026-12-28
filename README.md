@@ -5,25 +5,29 @@
 
 <div align="center">
 
-**VAFER 0.9.0** · Claude Code · Codex preview
+**VAFER 0.10.0** · Claude Code · Codex preview
 
-[Install](#install) · [Thirteen skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
+[Install](#install) · [Eleven skills](#skills) · [Verify](#verification) · [Results](#results) · [3D cover](docs/artwork/)
 
 </div>
 
 VAFER takes a feature from an idea to tested code. Follow a requirement from the spec to a task, a commit and a test result. For research, trace a claim to a saved copy of its source.
 
-## What changed in 0.9
+## New in 0.10
 
-VAFER works in the current checkout. A feature branch does not need an extra folder. No sibling checkout, cloned project or copied environment is implicit. Ask for isolation explicitly and include the intended location in the plan. Independent readers can work in parallel. Only one task writes to a checkout at a time.
+- A task's test runs once more without the change. If it still passes, nothing is committed.
+- Plans of up to three tasks are built in your session. A larger plan needs one agent per task and two more.
+- Each run gets a card that shows the task, commit, test evidence and review behind every requirement.
+- vafer:finish asks after PASS whether to merge, open a pull request or keep the branch, and explains what a run did. vafer:design answers with a proposal, and vafer:review also checks comments you received.
+- VAFER works in the current checkout, by the rules on [one page](skills/build/references/workspace.md).
 
-Workflow progress shows a goal, an action and a task title. Turkish examples include `Plandan Teslime · CSV dışa aktarımı`, `T1 · Uygula · Başlık satırını ekle` and `T1 · Testleri çalıştır`. Research labels use section titles. Evaluation labels hide the prompt version. Claude's static phase headings use English. Codex uses the same vocabulary in its skill selector and progress messages.
+The [changelog](CHANGELOG.md) has the details and the steps for upgrading.
 
 ## Try it in your own words
 
 > VAFER’i kullan. Son değişiklikleri doğrula ve hangi testleri çalıştırdığını göster.
 
-**Verify** runs the relevant tests and reports the scope, verdict and log path.
+**Verify** runs the relevant tests and reports the scope, the verdict and the end of the output.
 
 > Use VAFER to plan a CSV export. An empty report should have only a header. Stop before coding.
 
@@ -44,7 +48,7 @@ For a local copy, use `/plugin marketplace add <path to the clone>` for the firs
 
 ### Try this checkout in Codex
 
-Open the VAFER repository in Codex. All thirteen [project skills](.agents/skills/) use the instructions and scripts in this checkout. Start a new session to pick up changes to [AGENTS.md](AGENTS.md). Ask in your own words or select a skill with `$`.
+Open the VAFER repository in Codex. All eleven [project skills](.agents/skills/) use the instructions and scripts in this checkout. Start a new session to pick up changes to [AGENTS.md](AGENTS.md). Ask in your own words or select a skill with `$`.
 
 ```text
 $vafer:plan Plan a Markdown export for verify.json. Stop before coding.
@@ -53,14 +57,14 @@ $vafer:verify Run the plan parser tests and report the scope.
 
 **Codex is a local preview.** Build runs one task at a time and makes local commits on a clean Git tree. Design, Plan, Debug and Verify run in the session. Deep Research uses Research's Deep mode. Brainstorm can run sequentially. Eval can prepare and score experiments. Live comparisons need isolated workers.
 
-To use all thirteen skills in other projects, build a portable package from this checkout. Choose a new destination. Existing folders are never overwritten.
+To use all eleven skills in other projects, build a portable package from this checkout. Choose a new destination. Existing folders are never overwritten.
 
 ```sh
 python scripts/package_codex.py .vafer/codex-package
 python scripts/package_codex.py .vafer/codex-package --verify
 ```
 
-For a release, add `--tag v0.9.0` to the first command on a clean checkout at that tag. Back up any previous installation outside the skill search path. Copy the full package, including its hidden `.source` folder, to `<Codex skills directory>/vafer`. Verify the installed folder with the second command and start a new session. The selected project remains the working directory. See the [paired product checks](docs/behavior-checks.md) for the release scenarios.
+For a release, add `--tag v0.10.0` to the first command on a clean checkout at that tag. Back up any previous installation outside the skill search path. Copy the full package, including its hidden `.source` folder, to `<Codex skills directory>/vafer`. Verify the installed folder with the second command and start a new session. The selected project remains the working directory. See the [paired product checks](docs/behavior-checks.md) for the release scenarios.
 
 ### Automatic use
 
@@ -77,15 +81,13 @@ Use `/vafer:…` in Claude Code or `$vafer:…` in this Codex checkout. Pick any
 | [`vafer:research`](skills/research/SKILL.md) | `/vafer:research <question>` | A cited answer or a report with saved sources and checks for numbers, dates and quotes. |
 | [`vafer:deep-research`](skills/deep-research/SKILL.md) | `/vafer:deep-research <question>` | A long report with a coverage map, conflicting evidence and source checks. |
 | [`vafer:brainstorm`](skills/brainstorm/SKILL.md) | `/vafer:brainstorm <topic>` | Ranked concepts, tradeoffs and promising long shots. |
-| [`vafer:design`](skills/design/SKILL.md) | `/vafer:design <feature>` | A decision and a spec with testable acceptance criteria. |
+| [`vafer:design`](skills/design/SKILL.md) | `/vafer:design <feature>` | A proposed design with at most three decisions for you, then a spec with testable acceptance criteria. |
 | [`vafer:plan`](skills/plan/SKILL.md) | `/vafer:plan <change>` | A checked task list with files, interfaces, dependencies and tests. |
-| [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a commit for each passing task and a record for resuming work. |
+| [`vafer:build`](skills/build/SKILL.md) | `/vafer:build <plan>` | A branch with a tested commit for each task and a card with the evidence. Up to three tasks are built in your session, larger plans by a workflow. |
 | [`vafer:debug`](skills/debug/SKILL.md) | `/vafer:debug <failure>` | Evidence for the cause. Ask for a fix to include a regression test and a correction. |
-| [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with logs or a delivery check for a Build run. |
-| [`vafer:workspace`](skills/workspace/SKILL.md) | `/vafer:workspace <project>` | Choose a working directory. |
-| [`vafer:review`](skills/review/SKILL.md) | `/vafer:review <run>` | Review a change. |
-| [`vafer:doctor`](skills/doctor/SKILL.md) | `/vafer:doctor <run>` | Explain a run. |
-| [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | Close out a run. |
+| [`vafer:verify`](skills/verify/SKILL.md) | `/vafer:verify <changes>` | A scoped verdict with the end of the output, or a delivery check for a Build run. |
+| [`vafer:review`](skills/review/SKILL.md) | `/vafer:review <run>` | Findings with file, line and evidence, or a checked answer to each of the review comments you received. |
+| [`vafer:finish`](skills/finish/SKILL.md) | `/vafer:finish <run>` | What is left and what VAFER did. After PASS, the choice to merge, open a pull request or keep the branch. It also closes a branch built without VAFER, once its full suite passes. |
 | [`vafer:eval`](skills/eval/SKILL.md) | `/vafer:eval <brief change>` | A controlled comparison of prompt versions on frozen inputs, with an estimate before launch. |
 
 <details>
@@ -100,13 +102,11 @@ The parallel workflows and their cache run in Claude Code. See the [Codex previe
 | vafer:brainstorm | Workflow | Sequential idea generation and judging |
 | vafer:design | Project files | Project files |
 | vafer:plan | Python 3, optional fresh reader for four or more tasks | Same, serial task order |
-| vafer:build | Workflow, Git, Python 3, clean working tree | Git, Python 3, clean working tree |
+| vafer:build | Git, Python 3, clean working tree. Workflow for four or more tasks, otherwise the session builds them | Git, Python 3, clean working tree. The session builds every plan |
 | vafer:debug | Project and shell | Project and shell |
 | vafer:verify | Python 3, shell, project tests and Git for Build | Same |
-| vafer:workspace | Project files and Git | Project files and Git |
 | vafer:review | Project files and Git | Project files and Git |
-| vafer:doctor | Project files and Git | Project files and Git |
-| vafer:finish | Project files and Git | Project files and Git |
+| vafer:finish | Git, and Python 3 for a recorded run. A remote and `gh` to open a pull request | Same |
 | vafer:eval | Workflow and Python 3 | Python 3, isolated workers for live comparisons |
 
 Claude Code needs WebSearch and WebFetch access for research. Its startup hook runs a single `cat` command in bash, sh or PowerShell. Removing `hooks/hooks.json` from the installed plugin disables automatic routing through that hook. Slash commands still work.
@@ -123,32 +123,58 @@ For the CSV export above, you can follow one requirement through the whole run.
 |---|---|
 | Design | `spec.md` records `- AC1: An empty report has only the header.` |
 | Plan | A task lists `Covers: AC1` and the command that tests the exact output. Lint catches missing coverage or dependencies. |
-| Build | The task test runs before the commit. If it fails, Debug gets one fix attempt. A second failure parks the task and blocks its dependents. |
+| Build | The task test runs before the commit, then once more without the change, where it has to fail. When the gate refuses a task, the task gets a second attempt with the reason and the log. After a second failure it is parked: its edits move to `logs/T1-parked.patch` in the run folder and its files return to the last commit. The other tasks go on, except those that need it or share a file with it. A high-risk task that its independent review rejects is built and reviewed again, once. |
 | Verify | The reviewer cites the test for AC1. The script checks the review, task commits and full suite against the current commit. |
 
 Ask for design alone to stop at `spec.md`. Ask for diagnosis alone to inspect a failure without changing code. Debug can also fix a small bug and verify the correction. Dependent changes go through planning.
 
 ### Verification
 
-Build keeps its spec, plan, ledger, logs, debug notes, review and `verify.json` in `.vafer/build/<date>-<slug>/`. Run `status` again before delivery. The workflow's `workflow_ok` field only reports whether it ran.
+Build keeps its spec, plan, ledger, logs, debug notes, review, `verify.json` and `card.md` in `.vafer/build/<date>-<slug>/`. Run `status` again before delivery. The workflow's `workflow_ok` field only reports whether it ran.
 
 | Result | Meaning for Build |
 |---|---|
-| **PASS** | All tasks passed and their commits are in the current history. Inputs match. The full suite passed on this commit with a clean tree before, after and now. The review covers every criterion and has no open high-severity findings. |
-| **FAIL** | A task, test or criterion failed, or a high-severity finding remains. |
-| **INCOMPLETE** | Evidence is missing, stale or insufficient for delivery. |
+| **PASS** | All tasks passed and their commits are in the current history. Inputs match. The full suite passed on this commit with a clean tree before, after and now. The review covers every criterion and every weak test, and has no open high-severity findings. |
+| **FAIL** | A task, test or criterion failed, the reviewer rejected a proof, or a high-severity finding remains. |
+| **INCOMPLETE** | Evidence is missing, stale or insufficient for delivery, or independent reviews rejected both versions of a high-risk task. |
 
-To check changes outside Build, ask VAFER to verify them. It runs the relevant tests first. Ask for a project-wide check to run the full suite. Each scope gets its own report and log.
+After a task's test passes, the gate puts the task's non-test files back to their old version for a few seconds and runs the test again. The result is recorded as `proof`.
+
+| Proof | What happened without the change |
+|---|---|
+| proven | The test failed on an assertion. The commit stands. |
+| vacuous | The test still passed, so it proves nothing. The task fails and nothing is committed. |
+| weak | The test broke before an assertion, for example because a new module was missing. For Python the gate then keeps the files, empties the functions the task added or changed and decides on that run. Otherwise a reviewer has to read the test. |
+| exempt | The plan gave a reason with `Proof: exempt: <reason>`, or only tests changed. The reviewer judges the reason. |
+
+The output is in `logs/T1-removed.log` and `logs/T1-emptied.log`. If a gate is interrupted, the next `start`, `gate` or `package` puts the files back first, and records the commit when the gate had already made it.
+
+A second `gate`, `package` or `start` in the same checkout waits for the first. When the first was a gate for the same task, the second prints its result and runs nothing. If the first takes longer than the timeout, the second refuses with exit 2 and records nothing.
+
+A test run or a commit hook can write files that no task declares and `.gitignore` does not cover, such as a coverage report or a failure screenshot. The gate moves new ones to `logs/T1-left/` in the run folder and goes on without them, and `package` moves those of the suite to `logs/suite-left/`. `status` and the card name them, and the reviewer checks whether one belongs in the branch. A file that was there before stays where it is and stops the gate. When the test changed a tracked file outside the task or a `.gitignore`, the gate stops too, names every such file and moves none. If you edit a file of the task while the gate runs the test without the change, your edit is kept as a git blob and named under `kept`.
+
+`status` also writes `card.md`, the summary to show the user and to paste into a pull request. Ask for a translation if you want one. It has one row per requirement with the tasks, the result without the change, the commits and the reviewer's evidence. Everything still open follows below the table. The card is written for everybody who can see the repository. For a weak test it names the error and leaves the message to the log and `status`. Paths inside the project are relative, your home folder is `~`, and a word such as `@media` stands in code marks, so nobody is notified. It repeats what the plan and the reviewer say, so read it before you send it.
+
+```markdown
+**PASS** · 1/1 tasks · suite pass · 1/1 criteria · 1/1 tests proven · `1a2b3c4`
+
+| Requirement | Task | Without the change | Commit | Review |
+|---|---|---|---|---|
+| **AC1** An empty report has only the header. | T1 Write the header | the test fails | `1a2b3c4` | tests/test_export.py:12 checks the empty header |
+```
+
+To check changes outside Build, ask VAFER to verify them. It runs the relevant tests first. Ask for a project-wide check to run the full suite. The check adds no file to your project unless you want a record.
 
 <details>
 <summary><b>Review format and standalone verification command</b></summary>
 
-The reviewer writes `review.json` after `package`. Copy the full commit ID from its `head` field. A criterion needs a positive verdict and supporting evidence. Record a violation with `"met": false`. Leave unverified IDs out and explain them in `declined`. Use an empty criteria object for legacy plans.
+The reviewer writes `review.json` after `package`. Copy the full commit ID from its `head` field. A criterion needs a positive verdict and supporting evidence. Record a violation with `"met": false`. Leave unverified IDs out and explain them in `declined`. Use an empty criteria object for legacy plans. Under `proof`, record every task that `package` lists as weak, after reading its test. Delivery waits for these entries. `"met": false` there fails the run, also for an exempt task whose reason does not hold.
 
 ```json
 {
   "head": "<full commit ID>",
   "criteria": {"AC1": {"met": true, "evidence": "tests/test_export.py:12 checks the empty header"}},
+  "proof": {"T2": {"met": true, "evidence": "tests/test_save.py:14 compares the saved file"}},
   "findings": [],
   "declined": []
 }
@@ -157,49 +183,42 @@ The reviewer writes `review.json` after `package`. Copy the full commit ID from 
 You can also run a trusted test command directly.
 
 ```sh
+python skills/verify/scripts/vafer_verify.py . --command "python -m unittest discover -s tests -p test_verify.py"
 python skills/verify/scripts/vafer_verify.py . .vafer/build/example-verify/targeted --command "python -m unittest discover -s tests -p test_verify.py"
 ```
 
-A standalone result covers the selected command only. Omitting the command records INCOMPLETE. Runner output that explicitly reports zero tests also blocks a pass for supported formats. Custom test commands must signal failure with a nonzero exit code. Verify never infers a test count from an exit code.
+The first form writes no file and prints the end of the output as `tail`. The second keeps the log and `verify.json` in the folder. A standalone result covers the selected command only. Without a command it is INCOMPLETE.
+
+A run that executed no test is INCOMPLETE too, even on exit zero: none was found, none matched the filter or all were skipped. Verify reads this from the summaries of unittest, pytest, cargo, node, jest, vitest, playwright, bun, mocha, go, dotnet, maven, rspec, phpunit, deno and ctest. One executed test is enough, so an empty package in a monorepo does no harm. Any other output is judged by its exit code, so custom test commands must signal failure with a nonzero one. A plain `go test` does not tell when every test skipped itself.
 
 </details>
 
-### Upgrading to 0.9
-
-Use `.vafer/build/<run>` for Build. Standalone verification uses `.vafer/build/<run>/targeted` or `.vafer/build/<run>/full`. Old custom output locations remain untouched. Read their records before preparing a new plan. A stopped task cannot be tried a third time. If another task left unrelated edits, preserve them and reconcile the changes before continuing. Cargo runs with no executed tests are incomplete even on exit zero.
-
-Set `Risk: high` for sensitive tasks independently of effort. Save a failing regression log, run the gate, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
-
-`doctor` and `finish` inspect the current run without deleting files. They report Git state and recorded VAFER actions. Historical activity outside VAFER may be unknown. For an external research report, `build --share` writes a separate copy with local source paths withheld. Check the text for private data before sharing.
-
-### Upgrading from 0.7
-
-Old plans without numbered acceptance criteria still work. A named spec must exist. A run from an older version has no input fingerprint. Start a fresh folder with a plan for the remaining work if the fingerprint is missing or the plan or spec changes. Never reuse earlier task records for changed inputs.
+Set `Risk: high` for sensitive tasks independently of effort. Run the gate, which logs how the test fails without the change, then have a fresh reviewer write the [task review](skills/review/SKILL.md) for that commit. Missing or stale evidence blocks delivery. Independence is an attestation by the reviewer. VAFER cannot authenticate an agent from a local JSON file.
 
 ## How they work
 
 <details>
-<summary><b>Inside the nine skills in Claude Code</b></summary>
+<summary><b>Inside the eleven skills in Claude Code</b></summary>
 
 ```text
 vafer:research        plan → researchers → settle conflicts → gap wave → one editor per section → script builds the report → check
 vafer:deep-research   plan → 8 researchers at once, each with an editor → script builds the report and evidence → writer → check
 vafer:brainstorm      frame → 5 ideators alone → 2 builders → curator groups → 3 judges → script ranks → concept cards
-vafer:design          read the project → resolve choices → write a spec and acceptance criteria
+vafer:design          read the project → propose a design → you settle what is hard to undo → write a spec and acceptance criteria
 vafer:plan            read the code → map the files → cut the tasks → lint → one fresh reader → you approve
-vafer:build           check workspace → implement one task → test and commit → independent review for high risk → verify
-vafer:workspace       locate checkout → check ownership and pending work → confirm scope
-vafer:review          read commit → inspect assertions and evidence → report findings
-vafer:doctor          read the run events and Git state → explain what happened
-vafer:finish          inventory remaining files and worktrees → keep pending work
+vafer:build           start → one task at a time: test first, code, gate commits → second reader for high risk → review the branch → fix in up to two attempts → verify
+vafer:review          read the change → check requirements, callers and tests → report findings; for received comments: check each claim → fix or answer with evidence
+vafer:finish          show what is left and what happened → after PASS ask once: merge, pull request or keep
 vafer:debug           reproduce → test a hypothesis → regression test and fix when requested → verify
-vafer:verify          check Build evidence or run scoped tests → write verify.json
+vafer:verify          check Build evidence or run scoped tests → report the verdict and the end of the output
 vafer:eval            prep the cells → one agent per cell, all at once → blind judges in both orders → script scores → verdict
 ```
 
 **Research** saves a text copy of each cited page and the wording behind each fact. A script matches numbers, dates and quotes against those copies and recomputes equations. Primary records take priority over commentary. When sources disagree, the report shows the dispute. An editor's rewrite must pass `vafer_check.py diff` to keep its numbers, quotes and citations intact.
 
-**Brainstorm** separates idea generation, refinement and judging. **Plan** defines interfaces and tests up front so that readers can identify independent tasks. A fresh reader checks plans with four or more tasks when available. **Build** resumes from its ledger and verifies the recorded commits.
+**Brainstorm** separates idea generation, refinement and judging. **Plan** defines interfaces and tests up front, because whoever builds a task sees only its own part of the plan. A fresh reader checks plans with four or more tasks when available.
+
+**Build** works the same way in both modes. The script prints a brief for each role, and the agent that writes the code also runs the gate. Up to three tasks are built by your session, and a fresh agent reviews the branch. From four tasks on a workflow gives each task its own agent. Without the Workflow tool, and in Codex, the session builds plans of any size. When the review finds something to fix, one correction with its own test follows, in at most two attempts, and a new reviewer reads it. Build resumes from its ledger and verifies the recorded commits.
 
 **Eval** counts the outputs for each trial and runs an exact permutation test. For subjective comparisons, judges see the versions blind in both orders. A pair counts only when the decisions agree.
 
@@ -277,14 +296,16 @@ In the deep-research comparison, the judges found no errors in the checked facts
 | vafer:debug | failure | Current session and reproducer | 0 | depends on the failure |
 | vafer:verify | targeted, full or build | Script with test logs or Build evidence | 0 | depends on tests |
 | vafer:plan | any plan | The session writes and lints the plan; one fresh reader for four or more tasks | 0 or 1 | a few minutes |
-| vafer:build | any plan | One implementer and one gate per task, plus independent risk reviews | 2 per task + risk reviews + 2 | about 5 min per task, plus 5 and review time |
+| vafer:build | up to 3 tasks | Your session builds the tasks, a fresh agent reviews the branch | 1, plus 1 per high-risk task | about 10 min, plus 2, 3 or 10 per task at low, medium or high effort |
+| | 4 to 12 tasks | A workflow: one agent to start, one for each task and one to review the branch | tasks + 2, plus 1 per high-risk task | the same |
 | vafer:eval | 3 arms × 5 runs | One agent per cell, all in one wave, and a retry for a failed cell | 15, at most 24 | about 1 min at low effort (measured), 2 at medium and 4 at high (guesses) |
 | | 2 arms × 8 runs, one judge metric | Then a runner for the pairs step and one judge per pair and order | 33 | about 3 min at low effort with medium judges (measured: 68 s) |
 
 The times and the vafer:eval agent counts are estimates for the current versions; prep prints them, with a rough token figure, before each run. On the earlier versions, vafer:research Standard took 22 min, vafer:deep-research standard 16 to 19 min and vafer:brainstorm standard 4 min.
 
 - A deep research run that is cut off is relaunched with `resumeFromRunId`, and finished agents come from the cache. When the run id is lost, `finish: true` builds the report from the drafts on disk.
-- A build run that is cut off resumes the same way, or from its ledger when the run id is lost.
+- In a build workflow, each task that needs a second attempt adds one agent, and a review with something to fix adds up to three: one corrects, one reviews the correction, and one records the result if the first gives up or is cut off. A rejected high-risk task adds two, one that corrects it and one that reviews it again. In a session only the reviewers count.
+- A build run that is cut off resumes the same way, or from its ledger when the run id is lost or the session built it.
 - A second brainstorm round can steer away from the earlier ideas (`avoid`), stay inside one theme (`focus`) or use angles of your own (`lenses`).
 
 </details>
@@ -308,7 +329,7 @@ The times and the vafer:eval agent counts are estimates for the current versions
 |---|---|
 | `fetch <run> <url>...` | The same snapshots, downloaded in parallel with a 45-second limit per page. It reads PDFs through pypdf when `pdftotext` is missing, and saves a failed page as `.failed` so it is never read as a source. |
 | `lint <run> <id>` | Runs the figure, quote and citation checks on one section draft. |
-| `build <run>` | Merges `front.md`, the section drafts and `back.md` into `report.md` with one citation numbering and one sources list. `--complete` leaves out drafts that were cut off. It warns when the dispute table has more than 8 rows. |
+| `build <run>` | Merges `front.md`, the section drafts and `back.md` into `report.md` with one citation numbering and one sources list. `--complete` leaves out drafts that were cut off. It warns when the dispute table has more than 8 rows. `--share` writes a separate copy with local source paths withheld. |
 | `evidence <run>` | Writes `evidence.md` (coverage and the conflict ledger) from the `Row:` and `Conflict:` lines of the notes. |
 | `check <run>` | Runs the report check, answers the flags of claims already marked † and prints the flags still open, and any figure that is firm in the summary but hedged in the body. |
 
@@ -316,12 +337,15 @@ The times and the vafer:eval agent counts are estimates for the current versions
 
 | Command | What it does |
 |---|---|
-| `lint <plan>` | Checks plan format, spec coverage and complete signatures, orders the tasks into waves and estimates agents and minutes. |
-| `start <run> <plan> <repo>` | Refuses a dirty tree, creates the run branch and skips tasks the ledger shows as passed. |
-| `gate <run> --tasks T1` | Check a single task. Unrelated changes stop the gate. Use `--blocked T1` to record a blocked attempt. A successful replay returns the original commit. |
-| `doctor <run>` or `finish <run>` | Inspect branch, worktrees, ignored directories, active changes and recorded events. All files stay in place. |
-| `package <run>` | Writes the branch diff and runs the suite. Each new package requires a fresh review of its HEAD. |
-| `status <run>` | Recomputes the delivery verdict and writes `verify.json`. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
+| `lint <plan>` | Checks plan format, spec coverage and complete signatures. The flag `ignored-file` names a file that `.gitignore` covers, since no commit would hold it. Paths may contain square brackets, as in `app/[slug]/page.tsx`, but no `*` or `?`. Prints the tasks in build order, `mode` (`session` for up to three tasks, `workflow` for more) and the expected agents and minutes. |
+| `start <run> <plan> <repo>` | Refuses a dirty tree and a git without a known author, creates the run branch and skips tasks the ledger shows as passed. When a run was cut off, it goes on with the unfinished edits of the next task. For an unfinished correction it refuses and names the `brief` command that continues it. `--python "py -3"` sets the launcher that the briefs print. `--trailer "Co-Authored-By: Name <mail>"` puts that line at the end of every commit the gate makes, with or without `--message`. Repeat the option for more lines. A later `start` keeps the lines, or replaces them when it has the option. |
+| `brief <run> implement --task T1` | Prints the instructions for one role, with the files, the test and the commands to run. The other roles are `brief <run> check --task T1` for a high-risk task, which can send it back to `implement` once, `brief <run> review` for the branch and `brief <run> fix` for the correction. |
+| `gate <run> --tasks T1` | Tests a single task, reruns the test without the change and commits. A test that still passes is refused. Unrelated changes stop the gate. `left` names new files that the test or a hook left behind, now in `logs/T1-left/`. A successful replay returns the original commit. When another git process holds the index for more than five seconds, the gate refuses and counts no attempt. `gate <run> --tasks T1 --message "<text>"` sets the commit message for projects that want a fixed form. After a second failure the edits move to `logs/T1-parked.patch`, which `git apply` restores. |
+| `gate <run> --blocked T1 --reason "<sentence>"` | Records an attempt that could not be tested, with its reason. It counts as a failed one. |
+| `gate <run> --fix` | Tests and commits the correction after a review with open points, as `R1`. It has two attempts. After a first failure the edits stay, and `brief <run> fix` gives the reason and the log. `gate <run> --fix --exempt "<reason>"` is for a point that no test can notice; the next reviewer judges the reason. After a second failure the edits move to `logs/R1-parked.patch` and the files return to the last commit. `gate <run> --fix --blocked --reason "<sentence>"` ends the correction before that. |
+| `doctor <run>` or `finish <run>` | Two names for one inventory: the current branch, `run_branch`, `from` (the branch the run left), worktrees, ignored directories, active changes and recorded events. All files stay in place. For a folder without a build, these two and `status` say that none was started there, with exit 2. |
+| `package <run>` | Writes the branch diff and runs the suite. It lists the tasks whose test is proven, weak or exempt, and as `left` the files that the suite left behind. Each new package requires a fresh review of its HEAD. |
+| `status <run>` | Recomputes the delivery verdict and writes `verify.json` and `card.md`, the summary to show or paste into a pull request. `rejected` holds what independent reviews found wrong in a task, `patches` names the saved edits of parked tasks, `left` the files that test runs left behind, `kept` the edits that a gate replaced, as git blobs, and `unrecorded` the commits on the branch that the gate did not make. Exit 0 for PASS, 1 for FAIL or INCOMPLETE, 2 on refusal. |
 
 `skills/eval/scripts/vafer_eval.py`
 
@@ -342,27 +366,30 @@ The scripts need only Python's standard library. pypdf is used for PDFs when it 
 
 ```text
 AGENTS.md                Codex routing guidance
-.agents/skills/          thirteen Codex entry points
+CHANGELOG.md             what changed and how to upgrade
+.agents/skills/          eleven Codex entry points
 .claude-plugin/          plugin.json · marketplace.json
 hooks/                   hooks.json · routing.md, the note the SessionStart hook prints
 skills/
-  workspace/ · review/ · doctor/ · finish/    project boundaries, task checks and run inspection
   research/              SKILL.md · references/ · scripts/vafer_check.py · scripts/vafer_assemble.py
   deep-research/         SKILL.md · workflows/deep-research.js
   brainstorm/            SKILL.md · workflows/brainstorm.js
   design/                SKILL.md · references/spec.md
   plan/                  SKILL.md · references/example.md
-  build/                 SKILL.md · references/plan-format.md · workflows/build.js · scripts/vafer_build.py · scripts/vafer_plan.py
+  build/                 SKILL.md · references/plan-format.md · references/workspace.md · briefs/ · workflows/build.js · scripts/vafer_build.py, the command, and its modules vafer_brief.py · vafer_card.py · vafer_delivery.py · vafer_fix.py · vafer_gate.py · vafer_lock.py · vafer_plan.py · vafer_proof.py · vafer_run.py
   debug/                 SKILL.md
-  verify/                SKILL.md · scripts/vafer_verify.py
+  verify/                SKILL.md · scripts/vafer_verify.py · scripts/vafer_workspace.py
+  review/                SKILL.md
+  finish/                SKILL.md
   eval/                  SKILL.md · examples/ · workflows/eval.js · scripts/vafer_eval.py
 tests/                   python -m unittest discover -s tests
+evals/                   prompts that check which skill opens
 docs/research/           the research behind the design
 docs/history/            evaluation records
 docs/artwork/            Three.js scene, animation and static cover
 ```
 
-The tests run offline. The four workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
+The tests run offline. The [skill-selection prompts](evals/README.md) are optional and paid. The workflow tests need Node, and the build tests need git. Version 0.0.3 of the research skill is at git tag `v0.0.3`; [why it was rebuilt](docs/history/v0.0.4-results.md#why-004-was-a-rebuild).
 
 </details>
 
@@ -373,5 +400,5 @@ VAFER is released by Deuz-AI under the [MIT License](LICENSE).
 <br>
 
 <div align="center">
-<sub>vafer 0.9.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.1.0 · plan 0.3.0 · build 0.3.0 · debug 0.1.0 · verify 0.2.0 · eval 0.3.2 · workspace 0.1.0 · review 0.1.0 · doctor 0.1.0 · finish 0.1.0</sub>
+<sub>vafer 0.10.0 · research 0.0.7 · deep-research 0.2.2 · brainstorm 0.2.2 · design 0.2.0 · plan 0.4.0 · build 0.4.0 · debug 0.2.0 · verify 0.3.0 · eval 0.3.2 · review 0.2.0 · finish 0.2.0</sub>
 </div>

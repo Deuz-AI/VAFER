@@ -20,7 +20,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 HOOKS = REPOSITORY / "hooks" / "hooks.json"
 ROUTING = REPOSITORY / "hooks" / "routing.md"
 MAX_ROUTING_WORDS = 220
-SKILL_NAMES = ("research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval", "workspace", "review", "doctor", "finish")
+SKILL_NAMES = ("research", "deep-research", "brainstorm", "design", "plan", "build", "debug", "verify", "eval", "review", "finish")
 EMPHATIC = re.compile(r"\b(MUST|NEVER|ALWAYS|IMPORTANT|CRITICAL|REQUIRED)\b")
 PLACEHOLDER = "${CLAUDE_PLUGIN_ROOT}"
 
@@ -93,6 +93,7 @@ class HookConfigTests(unittest.TestCase):
         self.assertEqual(EMPHATIC.findall(text), [])
         for name in SKILL_NAMES:
             self.assertRegex(text, rf"\| vafer:{name} \|", name)  # one table row per skill
+        self.assertIn("| vafer:build | 0-1 agent up to 3 tasks, else 1/task + 2; high-risk +1 |", text)
         for part in ("Skill tool", "wait", "yes", "superpowers", "direct answer"):
             self.assertIn(part, text)
 
