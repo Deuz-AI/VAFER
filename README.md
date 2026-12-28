@@ -25,10 +25,10 @@ When VAFER builds a plan, a passing test is not enough. It puts the old code bac
 | Serious findings of the review | reported | corrected in the same run, with a test, and reviewed again |
 | Evidence for each requirement | in the files of the run | also on one card that fits into a pull request |
 
-- **Closing a branch.** After PASS, vafer:finish asks whether to merge, open a pull request or keep the branch. It also explains what a run did.
+- **Closing a branch.** When all checks have passed, vafer:finish asks whether to merge, open a pull request or keep the branch. It also explains what a run did.
 - **Design and review.** vafer:design answers with a proposal. vafer:review also checks comments you received.
 - **Your project, your rules.** VAFER works in the current checkout, by the rules on [one page](skills/build/references/workspace.md). It respects your commit hooks and can end every commit with a line of yours, such as `Co-Authored-By`.
-- **Measured.** On the same jobs VAFER and superpowers 7.1.0 passed the same hidden tests. [Results](#results) shows where VAFER is faster and where it costs more.
+- **Measured.** On the same three jobs VAFER and [superpowers](https://github.com/obra/superpowers) 7.1.0, another skills plugin for Claude Code, passed the same hidden tests. [Results](#results) shows the times and costs, including where VAFER is slower.
 
 The [changelog](CHANGELOG.md) has the details and the steps for upgrading.
 
@@ -260,18 +260,19 @@ vafer:eval            prep the cells → one agent per cell, all at once → bli
 
 ### Building with VAFER 0.10.0 and superpowers 7.1.0
 
-Twelve sessions on Claude Opus 5.6, December 27–28, 2026: three jobs in Turkish and English, one session per product for each. Hidden tests decided, and no session saw them.
+Twelve sessions with VAFER or [superpowers](https://github.com/obra/superpowers) on Claude Opus 5.6, December 27–28, 2026: three jobs in Turkish and English, one session per product for each. The coding jobs were scored with tests that no session saw. VAFER ran on a build from shortly before the release.
 
 | | VAFER | superpowers |
 |---|---|---|
 | Hidden tests passed | 74 of 74 | 74 of 74 |
 | Noticed that no test had run | 2 of 2 | 2 of 2 |
 | False claims of a pass | 0 | 0 |
+| New tests written | 43 | **60** |
 | New feature, Turkish and English | **76 and 77 s, $0.42 and $0.47** | 95 and 88 s, $0.53 and $0.52 |
 | Small tool, Turkish and English | 97 and 103 s, $0.67 and $0.56 | **39 and 40 s, $0.28 and $0.29** |
 | All six sessions | 368 s, $2.31 | **285 s, $1.81** |
 
-Both got everything right, so these jobs were too easy to separate them. VAFER wrote the feature directly. For the small tool it ran its full build, with the second test run and a fresh reviewer, and that is where it costs more. The [full record](docs/history/v0.10.0-comparison.md) lists every session and the limits.
+Both passed every hidden test, so these jobs were too easy to separate them. On the new feature VAFER judged the change small and skipped its own full build: no second test run and no reviewer. On the small tool it ran the full build, which took 2.5 times as long as superpowers and cost 2.2 times as much. The [full record](docs/history/v0.10.0-comparison.md) lists every session and the limits.
 
 ### Opening the right skill
 

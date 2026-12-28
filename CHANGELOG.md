@@ -35,12 +35,12 @@ Build checks that every test really notices its change, and needs far fewer agen
 
 ### Measured
 
-- On three jobs in Turkish and English, VAFER and superpowers 7.1.0 passed the same hidden tests. VAFER was faster and cheaper on a new feature, and slower and more expensive on a small tool. The [record](docs/history/v0.10.0-comparison.md) lists every session and the limits.
+- On three jobs in Turkish and English, VAFER and superpowers 7.1.0 passed the same hidden tests. VAFER was faster and cheaper on a new feature, where it skipped its full build, and slower and more expensive on a small tool, where it ran it. The [record](docs/history/v0.10.0-comparison.md) lists every session and the limits.
 - All 39 prompts for the skill selection passed.
 
 ### Upgrading from 0.9
 
-- Use `/vafer:finish <run>` instead of `/vafer:doctor <run>`. The script command `doctor` still works.
+- Use `/vafer:finish <run>` instead of `/vafer:doctor <run>`. The script command `doctor` still works. `/vafer:workspace` is gone, and the other skills follow its rules by themselves.
 - Plans keep their format. The new line `Proof: exempt: <reason>` marks a task that no test can notice, such as a refactor or a text change.
 - `status`, `doctor` and `finish` read runs from 0.9. Start a new run folder for work that is left over.
 - `lint` and `start` print no waves any more, and `--width` is gone. `start` leaves out the task texts, and `brief` prints them.
